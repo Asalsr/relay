@@ -23,6 +23,7 @@ import {
   Pencil,
 } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
+import { apiUrl } from "../../../lib/api";
 
 type Invoice = {
   id: string;
@@ -79,9 +80,10 @@ export default function InvoiceDetailScreen() {
     if (!invoice) return;
     setSending(true);
     try {
-      const res = await fetch(`/api/invoices/${invoice.id}/payment-link`, {
-        method: "POST",
-      });
+      const res = await fetch(
+        apiUrl(`/api/invoices/${invoice.id}/payment-link`),
+        { method: "POST" },
+      );
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
       Alert.alert(

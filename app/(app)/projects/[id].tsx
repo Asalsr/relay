@@ -10,6 +10,7 @@ import {
 import { Stack, router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Pencil, Mail, Calendar, Wallet, User, Trash2, Sparkles } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
+import { apiUrl } from "../../../lib/api";
 import UpdateFeed from "../../../components/UpdateFeed";
 import PostUpdateSheet from "../../../components/PostUpdateSheet";
 import FilesList from "../../../components/FilesList";
@@ -94,7 +95,9 @@ export default function ProjectDetailScreen() {
                   onPress={async () => {
                     try {
                       const res = await fetch(
-                        `/api/projects/${project.id}/generate-summary`,
+                        apiUrl(
+                          `/api/projects/${project.id}/generate-summary`,
+                        ),
                         { method: "POST" },
                       );
                       const body = await res.json();

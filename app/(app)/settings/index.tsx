@@ -17,6 +17,7 @@ import { Check, CreditCard, ExternalLink, AlertCircle } from "lucide-react-nativ
 import { supabase } from "../../../lib/supabase";
 import { setLanguage, SUPPORTED_LANGUAGES, type SupportedLanguage } from "../../../lib/i18n";
 import { clearPushToken } from "../../../lib/push";
+import { apiUrl } from "../../../lib/api";
 
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: "English",
@@ -53,7 +54,9 @@ export default function SettingsScreen() {
     }
     try {
       const res = await fetch(
-        `/api/stripe/account-status?userId=${encodeURIComponent(user.id)}`,
+        apiUrl(
+          `/api/stripe/account-status?userId=${encodeURIComponent(user.id)}`,
+        ),
       );
       const body = await res.json();
       if (res.ok) {
@@ -126,7 +129,7 @@ export default function SettingsScreen() {
         Platform.OS === "web" && typeof window !== "undefined"
           ? window.location.origin
           : undefined;
-      const res = await fetch("/api/stripe/connect", {
+      const res = await fetch(apiUrl("/api/stripe/connect"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, returnUrl: origin }),

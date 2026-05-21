@@ -20,6 +20,7 @@ import {
   Send,
   Eye,
 } from "lucide-react-native";
+import { apiUrl } from "../../lib/api";
 
 type PortalUpdate = {
   id: string;
@@ -90,7 +91,9 @@ export default function PortalScreen() {
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const res = await fetch(`/api/portal?token=${encodeURIComponent(token)}`);
+      const res = await fetch(
+        apiUrl(`/api/portal?token=${encodeURIComponent(token)}`),
+      );
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         setError(body?.error || "Could not load your portal.");
@@ -115,7 +118,7 @@ export default function PortalScreen() {
   useEffect(() => {
     if (!data || !token) return;
     for (const p of data.projects) {
-      fetch("/api/portal/message", {
+      fetch(apiUrl("/api/portal/message"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, projectId: p.id }),
@@ -209,7 +212,7 @@ function ProjectSection({
     if (!text) return;
     setSending(true);
     try {
-      const res = await fetch("/api/portal/message", {
+      const res = await fetch(apiUrl("/api/portal/message"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
