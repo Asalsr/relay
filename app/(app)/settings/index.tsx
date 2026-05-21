@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   Alert,
   Platform,
@@ -13,7 +14,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useLocalSearchParams } from "expo-router";
 import * as Updates from "expo-updates";
-import { Check, CreditCard, ExternalLink, AlertCircle } from "lucide-react-native";
+import { Check, CreditCard, ExternalLink, AlertCircle, User } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import { setLanguage, SUPPORTED_LANGUAGES, type SupportedLanguage } from "../../../lib/i18n";
 import { clearPushToken } from "../../../lib/push";
@@ -34,6 +35,12 @@ type StripeStatus = {
   requirementsDue?: number;
 };
 
+type Profile = {
+  email: string;
+  fullName: string;
+  plan: string | null;
+};
+
 export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
   const params = useLocalSearchParams<{ stripe?: string }>();
@@ -41,6 +48,64 @@ export default function SettingsScreen() {
   const [stripeLoading, setStripeLoading] = useState(true);
   const [stripeStatus, setStripeStatus] = useState<StripeStatus>({ connected: false });
   const [connecting, setConnecting] = useState(false);
+
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [fullNameDraft, setFullNameDraft] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const loadProfile = useCallback(async () => {
+    setProfileLoading(true);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setProfile(null);
+      setProfileLoading(false);
+      return;
+    }
+    const { data } = await supabase
+      .from("users")
+      .select("email, full_name, plan")
+      .eq("id", user.id)
+      .single();
+    const p: Profile = {
+      email: data?.email ?? user.email ?? "",
+      fullName: data?.full_name ?? "",
+      plan: data?.plan ?? "free",
+    };
+    setProfile(p);
+    setFullNameDraft(p.fullName);
+    setProfileLoading(false);
+  }, []);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  async function saveFullName() {
+    if (!profile) return;
+    const next = fullNameDraft.trim();
+    if (next === profile.fullName) return;
+    setSavingProfile(true);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setSavingProfile(false);
+      return;
+    }
+    const { error } = await supabase
+      .from("users")
+      .update({ full_name: next || null })
+      .eq("id", user.id);
+    setSavingProfile(false);
+    if (error) {
+      Alert.alert(t("common.error"), error.message);
+      return;
+    }
+    setProfile({ ...profile, fullName: next });
+  }
 
   const loadStripeStatus = useCallback(async () => {
     setStripeLoading(true);
@@ -149,6 +214,59 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView className="flex-1 bg-surface" contentContainerStyle={{ padding: 16, paddingTop: 24 }}>
+      <Text className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
+        Profile
+      </Text>
+      <View className="bg-white rounded-2xl px-4 py-4 mb-6">
+        {profileLoading || !profile ? (
+          <ActivityIndicator color="#1D9E75" />
+        ) : (
+          <>
+            <View className="flex-row items-center mb-4">
+              <View className="w-12 h-12 rounded-full bg-primary items-center justify-center mr-3">
+                <Text className="text-white text-lg font-semibold">
+                  {(profile.fullName || profile.email || "?")
+                    .charAt(0)
+                    .toUpperCase()}
+                </Text>
+              </View>
+              <View className="flex-1">
+                <Text className="text-xs text-gray-400">Email</Text>
+                <Text className="text-sm text-gray-900" numberOfLines={1}>
+                  {profile.email}
+                </Text>
+              </View>
+              {profile.plan && profile.plan !== "free" && (
+                <View className="bg-primary/10 px-2 py-0.5 rounded-full">
+                  <Text className="text-xs text-primary font-medium capitalize">
+                    {profile.plan}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <Text className="text-xs text-gray-400 mb-1">Full name</Text>
+            <View className="flex-row items-center">
+              <TextInput
+                className="flex-1 bg-surface rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+                placeholder="Your name"
+                value={fullNameDraft}
+                onChangeText={setFullNameDraft}
+                onBlur={saveFullName}
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={saveFullName}
+              />
+              {savingProfile && (
+                <ActivityIndicator
+                  color="#1D9E75"
+                  style={{ marginLeft: 8 }}
+                />
+              )}
+            </View>
+          </>
+        )}
+      </View>
+
       <Text className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
         Payments
       </Text>
