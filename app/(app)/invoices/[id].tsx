@@ -1,0 +1,502 @@
+import { useCallback, useState } from "react";
+import {
+  ScrollView,
+  View,
+  Text,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  Linking,
+  RefreshControl,
+  Platform,
+} from "react-native";
+import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import {
+  Send,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Trash2,
+  User,
+  Mail,
+  Calendar,
+} from "lucide-react-native";
+import { supabase } from "../../../lib/supabase";
+
+type Invoice = {
+  id: string;
+  invoice_number: string | null;
+  line_items: Array<{
+    description: string;
+    quantity: number;
+    unit_price: number;
+  }>;
+  subtotal: number;
+  tax_rate: number;
+  tax_amount: number;
+  total: number;
+  currency: string;
+  status: "draft" | "sent" | "paid" | "overdue" | "cancelled";
+  due_date: string | null;
+  notes: string | null;
+  paid_at: string | null;
+  stripe_payment_link_url: string | null;
+  client_id: string;
+  project_id: string | null;
+  clients: { id: string; name: string; email: string | null; company: string | null; avatar_color: string | null } | null;
+  projects: { id: string; title: string } | null;
+};
+
+export default function InvoiceDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    const { data, error } = await supabase
+      .from("invoices")
+      .select(
+        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
+      )
+      .eq("id", id)
+      .single();
+    if (error) console.error("[InvoiceDetail] load failed", error);
+    setInvoice((data as unknown as Invoice) ?? null);
+    setLoading(false);
+  }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
+
+  async function handleSend() {
+    if (!invoice) return;
+    setSending(true);
+    try {
+      const res = await fetch(`/api/invoices/${invoice.id}/payment-link`, {
+        method: "POST",
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
+      Alert.alert(
+        body.reused ? "Existing link" : "Payment link created",
+        "The invoice is marked as sent. Tap 'Copy link' to share it with your client, or open it to preview.",
+      );
+      await load();
+    } catch (e: any) {
+      Alert.alert("Could not create link", e?.message ?? "Unknown error");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleMarkPaid() {
+    if (!invoice) return;
+    const confirmed = webConfirm(`Mark ${invoice.invoice_number ?? "this invoice"} as paid?`);
+    if (!confirmed) return;
+    const { error } = await supabase
+      .from("invoices")
+      .update({ status: "paid", paid_at: new Date().toISOString() })
+      .eq("id", invoice.id);
+    if (error) {
+      Alert.alert("Could not mark paid", error.message);
+      return;
+    }
+    await load();
+  }
+
+  async function handleDelete() {
+    if (!invoice) return;
+    const confirmed = webConfirm(
+      `Delete ${invoice.invoice_number ?? "this invoice"}? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+    const { error } = await supabase.from("invoices").delete().eq("id", invoice.id);
+    if (error) {
+      Alert.alert("Could not delete", error.message);
+      return;
+    }
+    if (router.canGoBack()) router.back();
+    else router.replace("/(app)/invoices");
+  }
+
+  function handleCopyLink() {
+    if (!invoice?.stripe_payment_link_url) return;
+    if (
+      Platform.OS === "web" &&
+      typeof navigator !== "undefined" &&
+      navigator.clipboard
+    ) {
+      navigator.clipboard.writeText(invoice.stripe_payment_link_url);
+      Alert.alert("Copied", "Payment link copied to clipboard.");
+    } else {
+      Alert.alert("Payment link", invoice.stripe_payment_link_url);
+    }
+  }
+
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-surface">
+        <ActivityIndicator color="#1D9E75" />
+      </View>
+    );
+  }
+
+  if (!invoice) {
+    return (
+      <View className="flex-1 items-center justify-center bg-surface px-8">
+        <Text className="text-base text-gray-500 text-center">
+          Invoice not found.
+        </Text>
+      </View>
+    );
+  }
+
+  const symbol = currencySymbol(invoice.currency);
+  const overdue =
+    invoice.status === "sent" &&
+    invoice.due_date &&
+    new Date(invoice.due_date) < new Date();
+  const displayStatus = overdue ? "overdue" : invoice.status;
+
+  return (
+    <>
+      <Stack.Screen
+        options={{ title: invoice.invoice_number ?? "Invoice" }}
+      />
+      <ScrollView
+        className="flex-1 bg-surface"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await load();
+              setRefreshing(false);
+            }}
+            tintColor="#1D9E75"
+          />
+        }
+        contentContainerStyle={{ paddingBottom: 48 }}
+      >
+        <View className="bg-white px-5 pt-6 pb-5 border-b border-gray-100">
+          <View className="flex-row items-start justify-between">
+            <View className="flex-1">
+              <Text className="text-2xl font-semibold text-gray-900">
+                {symbol}
+                {Number(invoice.total).toFixed(2)}
+              </Text>
+              <Text className="text-sm text-gray-500 mt-1">
+                {invoice.invoice_number ?? "Draft invoice"}
+              </Text>
+            </View>
+            <StatusBadge status={displayStatus} />
+          </View>
+        </View>
+
+        <SectionTitle>Bill to</SectionTitle>
+        <View className="mx-4 bg-white rounded-2xl overflow-hidden mb-6">
+          {invoice.clients ? (
+            <TouchableOpacity
+              onPress={() =>
+                router.push(`/(app)/clients/${invoice.client_id}`)
+              }
+              className="px-4 py-3 flex-row items-center"
+            >
+              <View
+                className="w-10 h-10 rounded-full items-center justify-center mr-3"
+                style={{ backgroundColor: invoice.clients.avatar_color ?? "#1D9E75" }}
+              >
+                <Text className="text-white font-semibold">
+                  {invoice.clients.name.charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View className="flex-1">
+                <Text className="text-base text-gray-900">
+                  {invoice.clients.name}
+                </Text>
+                {invoice.clients.company && (
+                  <Text className="text-xs text-gray-500 mt-0.5">
+                    {invoice.clients.company}
+                  </Text>
+                )}
+              </View>
+            </TouchableOpacity>
+          ) : (
+            <Text className="px-4 py-4 text-sm text-gray-400">No client.</Text>
+          )}
+          {invoice.clients?.email && (
+            <Row
+              icon={<Mail size={16} color="#1D9E75" />}
+              value={invoice.clients.email}
+            />
+          )}
+          {invoice.projects && (
+            <Row
+              icon={<User size={16} color="#1D9E75" />}
+              value={`Project: ${invoice.projects.title}`}
+              onPress={() =>
+                router.push(`/(app)/projects/${invoice.project_id}`)
+              }
+            />
+          )}
+          {invoice.due_date && (
+            <Row
+              icon={<Calendar size={16} color="#1D9E75" />}
+              value={`Due ${invoice.due_date}`}
+            />
+          )}
+        </View>
+
+        <SectionTitle>Items</SectionTitle>
+        <View className="mx-4 bg-white rounded-2xl px-4 py-3 mb-3">
+          {invoice.line_items.map((li, i) => {
+            const lineTotal = li.quantity * li.unit_price;
+            return (
+              <View
+                key={i}
+                className={`py-2 ${i < invoice.line_items.length - 1 ? "border-b border-gray-100" : ""}`}
+              >
+                <View className="flex-row items-start justify-between">
+                  <Text
+                    className="flex-1 text-sm text-gray-800"
+                    numberOfLines={3}
+                  >
+                    {li.description}
+                  </Text>
+                  <Text className="text-sm text-gray-900 ml-2">
+                    {symbol}
+                    {lineTotal.toFixed(2)}
+                  </Text>
+                </View>
+                <Text className="text-xs text-gray-400 mt-0.5">
+                  {li.quantity} × {symbol}
+                  {Number(li.unit_price).toFixed(2)}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+
+        <View className="mx-4 bg-white rounded-2xl p-4 mb-6">
+          <SummaryRow
+            label="Subtotal"
+            value={`${symbol}${Number(invoice.subtotal).toFixed(2)}`}
+          />
+          {Number(invoice.tax_amount) > 0 && (
+            <SummaryRow
+              label={`Tax (${Number(invoice.tax_rate)}%)`}
+              value={`${symbol}${Number(invoice.tax_amount).toFixed(2)}`}
+            />
+          )}
+          <View className="h-px bg-gray-100 my-2" />
+          <SummaryRow
+            label="Total"
+            value={`${symbol}${Number(invoice.total).toFixed(2)}`}
+            bold
+          />
+        </View>
+
+        {invoice.notes && (
+          <>
+            <SectionTitle>Notes</SectionTitle>
+            <View className="mx-4 bg-white rounded-2xl px-4 py-3 mb-6">
+              <Text className="text-sm text-gray-700">{invoice.notes}</Text>
+            </View>
+          </>
+        )}
+
+        {invoice.stripe_payment_link_url ? (
+          <>
+            <SectionTitle>Payment link</SectionTitle>
+            <View className="mx-4 bg-white rounded-2xl px-4 py-3 mb-6">
+              <Text
+                className="text-sm text-primary mb-3"
+                numberOfLines={1}
+              >
+                {invoice.stripe_payment_link_url}
+              </Text>
+              <View className="flex-row gap-2">
+                <TouchableOpacity
+                  onPress={handleCopyLink}
+                  className="flex-1 bg-primary rounded-xl py-2.5 flex-row items-center justify-center"
+                >
+                  <Copy size={14} color="white" />
+                  <Text className="text-white text-sm font-medium ml-1.5">
+                    Copy link
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => Linking.openURL(invoice.stripe_payment_link_url!)}
+                  className="flex-1 border border-primary rounded-xl py-2.5 flex-row items-center justify-center"
+                >
+                  <ExternalLink size={14} color="#1D9E75" />
+                  <Text className="text-primary text-sm font-medium ml-1.5">
+                    Open
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </>
+        ) : null}
+
+        {invoice.status === "draft" && (
+          <TouchableOpacity
+            onPress={handleSend}
+            disabled={sending}
+            className={`mx-4 mb-3 rounded-2xl py-4 flex-row items-center justify-center ${
+              sending ? "bg-primary/60" : "bg-primary"
+            }`}
+          >
+            {sending ? (
+              <ActivityIndicator color="white" />
+            ) : (
+              <>
+                <Send size={18} color="white" />
+                <Text className="ml-2 text-base text-white font-semibold">
+                  Send invoice
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {(invoice.status === "sent" || invoice.status === "overdue") && (
+          <TouchableOpacity
+            onPress={handleMarkPaid}
+            className="mx-4 mb-3 rounded-2xl bg-white border border-primary py-4 flex-row items-center justify-center"
+          >
+            <CheckCircle2 size={18} color="#1D9E75" />
+            <Text className="ml-2 text-base text-primary font-semibold">
+              Mark as paid
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {invoice.status !== "paid" && (
+          <TouchableOpacity
+            onPress={handleDelete}
+            className="mx-4 mb-12 rounded-2xl bg-white py-4 flex-row items-center justify-center"
+          >
+            <Trash2 size={18} color="#EF4444" />
+            <Text className="ml-2 text-base text-red-500 font-medium">
+              Delete invoice
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {invoice.paid_at && (
+          <Text className="text-xs text-gray-400 text-center px-4 mb-12">
+            Paid {new Date(invoice.paid_at).toLocaleString()}
+          </Text>
+        )}
+      </ScrollView>
+    </>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <Text className="px-5 mt-4 mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
+      {children}
+    </Text>
+  );
+}
+
+function Row({
+  icon,
+  value,
+  onPress,
+}: {
+  icon: React.ReactNode;
+  value: string;
+  onPress?: () => void;
+}) {
+  const inner = (
+    <View className="px-4 py-2 flex-row items-center border-t border-gray-100">
+      {icon}
+      <Text className="text-sm text-gray-700 ml-2 flex-1">{value}</Text>
+    </View>
+  );
+  if (onPress) {
+    return <TouchableOpacity onPress={onPress}>{inner}</TouchableOpacity>;
+  }
+  return inner;
+}
+
+function SummaryRow({
+  label,
+  value,
+  bold,
+}: {
+  label: string;
+  value: string;
+  bold?: boolean;
+}) {
+  return (
+    <View className="flex-row items-center justify-between mt-1">
+      <Text
+        className={`text-sm ${bold ? "font-semibold text-gray-900" : "text-gray-600"}`}
+      >
+        {label}
+      </Text>
+      <Text
+        className={
+          bold
+            ? "text-base font-semibold text-gray-900"
+            : "text-sm text-gray-900"
+        }
+      >
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const color =
+    status === "paid"
+      ? "#1D9E75"
+      : status === "sent"
+        ? "#3B82F6"
+        : status === "overdue"
+          ? "#EF4444"
+          : status === "cancelled"
+            ? "#9B9B97"
+            : "#F59E0B";
+  return (
+    <View
+      className="px-2 py-0.5 rounded-full"
+      style={{ backgroundColor: `${color}22` }}
+    >
+      <Text className="text-xs font-medium capitalize" style={{ color }}>
+        {status}
+      </Text>
+    </View>
+  );
+}
+
+function webConfirm(message: string): boolean {
+  if (typeof window !== "undefined" && typeof window.confirm === "function") {
+    return window.confirm(message);
+  }
+  return true;
+}
+
+function currencySymbol(code: string | null | undefined) {
+  switch ((code ?? "EUR").toUpperCase()) {
+    case "USD":
+      return "$";
+    case "GBP":
+      return "£";
+    case "SEK":
+      return "kr ";
+    default:
+      return "€";
+  }
+}

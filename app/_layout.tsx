@@ -1,41 +1,145 @@
 import "../global.css";
 import { useEffect, useState } from "react";
-import { Slot, router } from "expo-router";
+import { Slot, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { View, ActivityIndicator } from "react-native";
+import { View, ActivityIndicator, Text, I18nManager } from "react-native";
+import * as Updates from "expo-updates";
+import type { Session } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
+import { initI18n, loadStoredLanguage } from "../lib/i18n";
 
 export default function RootLayout() {
-  const [ready, setReady] = useState(false);
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [i18nReady, setI18nReady] = useState(false);
+  const segments = useSegments();
+  const router = useRouter();
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        router.replace("/(app)/");
-      } else {
-        router.replace("/(auth)/login");
-      }
-      setReady(true);
-    });
+    let cancelled = false;
+    loadStoredLanguage()
+      .then(async (lang) => {
+        if (cancelled) return;
+        initI18n(lang);
+        // RTL flip for Persian: requires a JS reload to take effect.
+        if (typeof window === "undefined") return;
+        const wantRTL = lang === "fa";
+        if (wantRTL !== I18nManager.isRTL) {
+          I18nManager.allowRTL(wantRTL);
+          I18nManager.forceRTL(wantRTL);
+          try {
+            await Updates.reloadAsync();
+          } catch {
+            // Updates.reloadAsync isn't available on web — the page-reload
+            // step there happens via setLanguage() in the picker. Safe to ignore.
+          }
+        }
+        setI18nReady(true);
+      })
+      .catch(() => {
+        initI18n("en");
+        setI18nReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!cancelled) setSession(data.session);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error("[RootLayout] getSession failed:", err);
+        setBootError(err?.message ?? "Auth init failed");
+        setSession(null);
+      });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_IN" && session) {
-        router.replace("/(app)/");
-      }
-      if (event === "SIGNED_OUT") {
-        router.replace("/(auth)/login");
-      }
+    } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession(next);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
   }, []);
 
-  if (!ready) {
+  // Register for push notifications once we have a session. Fire-and-forget;
+  // the helper itself handles platform/permission edge cases and silently
+  // no-ops on web or denied permissions.
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    import("../lib/push").then(({ registerForPushNotifications }) => {
+      if (cancelled) return;
+      registerForPushNotifications().catch(() => {
+        // The helper already swallows errors and returns {ok:false}; if the
+        // import itself fails on a platform without expo-notifications, just
+        // ignore — push is best-effort.
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    if (session === undefined) return;
+    const inAuthGroup = segments[0] === "(auth)";
+    const inPublicGroup = segments[0] === "portal";
+    if (inPublicGroup) return;
+    if (!session && !inAuthGroup) {
+      router.replace("/(auth)/login");
+    } else if (session && inAuthGroup) {
+      router.replace("/(app)");
+    }
+  }, [session, segments]);
+
+  const inPublicGroup = segments[0] === "portal";
+  if (!i18nReady && !inPublicGroup) {
+    return null;
+  }
+  if (session === undefined && !inPublicGroup) {
     return (
-      <View className="flex-1 items-center justify-center bg-white">
-        <ActivityIndicator color="#1D9E75" />
+      <View
+        style={{
+          flex: 1,
+          minHeight: "100%",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#FFFFFF",
+        }}
+      >
+        <ActivityIndicator color="#1D9E75" size="large" />
+        <Text style={{ marginTop: 16, color: "#6B6B68", fontSize: 14 }}>
+          Loading Relay…
+        </Text>
+      </View>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          minHeight: "100%",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#FFFFFF",
+          padding: 24,
+        }}
+      >
+        <Text style={{ color: "#E24B4A", fontSize: 14, textAlign: "center" }}>
+          Auth init error: {bootError}
+        </Text>
       </View>
     );
   }

@@ -7,8 +7,10 @@ import {
   RefreshControl,
   Alert,
 } from "react-native";
+import { router } from "expo-router";
+import { useTranslation } from "react-i18next";
 import { supabase } from "../../lib/supabase";
-import { Plus } from "lucide-react-native";
+import { Plus, Sparkles } from "lucide-react-native";
 
 interface RecentUpdate {
   id: string;
@@ -22,14 +24,17 @@ interface DashboardData {
   totalClients: number;
   unpaidAmount: number;
   recentUpdates: RecentUpdate[];
+  pendingSummaries: number;
 }
 
 export default function DashboardScreen() {
+  const { t } = useTranslation();
   const [data, setData] = useState<DashboardData>({
     activeProjects: 0,
     totalClients: 0,
     unpaidAmount: 0,
     recentUpdates: [],
+    pendingSummaries: 0,
   });
   const [refreshing, setRefreshing] = useState(false);
   const [userName, setUserName] = useState("");
@@ -40,30 +45,42 @@ export default function DashboardScreen() {
     } = await supabase.auth.getUser();
     if (!user) return;
 
-    const [projectsRes, clientsRes, invoicesRes, updatesRes, profileRes] =
-      await Promise.all([
-        supabase
-          .from("projects")
-          .select("id", { count: "exact" })
-          .eq("user_id", user.id)
-          .eq("status", "active"),
-        supabase
-          .from("clients")
-          .select("id", { count: "exact" })
-          .eq("user_id", user.id),
-        supabase
-          .from("invoices")
-          .select("total")
-          .eq("user_id", user.id)
-          .in("status", ["sent", "overdue"]),
-        supabase
-          .from("updates")
-          .select("id, content, created_at, projects(title)")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false })
-          .limit(5),
-        supabase.from("users").select("full_name").eq("id", user.id).single(),
-      ]);
+    const [
+      projectsRes,
+      clientsRes,
+      invoicesRes,
+      updatesRes,
+      profileRes,
+      pendingRes,
+    ] = await Promise.all([
+      supabase
+        .from("projects")
+        .select("id", { count: "exact" })
+        .eq("user_id", user.id)
+        .eq("status", "active"),
+      supabase
+        .from("clients")
+        .select("id", { count: "exact" })
+        .eq("user_id", user.id),
+      supabase
+        .from("invoices")
+        .select("total")
+        .eq("user_id", user.id)
+        .in("status", ["sent", "overdue"]),
+      supabase
+        .from("updates")
+        .select("id, content, created_at, projects(title)")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(5),
+      supabase.from("users").select("full_name").eq("id", user.id).single(),
+      supabase
+        .from("updates")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .eq("type", "ai_summary")
+        .eq("is_client_visible", false),
+    ]);
 
     const unpaid = (invoicesRes.data || []).reduce(
       (sum, inv) => sum + Number(inv.total || 0),
@@ -77,6 +94,7 @@ export default function DashboardScreen() {
       totalClients: clientsRes.count || 0,
       unpaidAmount: unpaid,
       recentUpdates: (updatesRes.data as unknown as RecentUpdate[]) || [],
+      pendingSummaries: pendingRes.count || 0,
     });
   }
 
@@ -101,49 +119,63 @@ export default function DashboardScreen() {
     >
       <View className="px-4 pt-6 pb-8">
         <Text className="text-2xl font-semibold text-gray-900 mb-1">
-          Hi, {userName}
+          {t("dashboard.greeting", { name: userName })}
         </Text>
         <Text className="text-base text-gray-500 mb-6">
-          Here is your overview
+          {t("dashboard.overview")}
         </Text>
 
+        {data.pendingSummaries > 0 && (
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/summaries")}
+            className="bg-primary/10 border border-primary/30 rounded-2xl px-4 py-3 mb-6 flex-row items-center"
+          >
+            <Sparkles size={18} color="#1D9E75" />
+            <Text className="ml-2 text-sm text-gray-800 flex-1">
+              {t("dashboard.summariesReady", { count: data.pendingSummaries })}
+            </Text>
+            <Text className="text-sm text-primary font-medium">
+              {t("dashboard.review")}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         <View className="flex-row gap-3 mb-6">
-          <View className="flex-1 bg-white rounded-2xl p-4">
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/projects")}
+            className="flex-1 bg-white rounded-2xl p-4"
+          >
             <Text className="text-3xl font-bold text-primary">
               {data.activeProjects}
             </Text>
-            <Text className="text-sm text-gray-500 mt-1">Active projects</Text>
-          </View>
-          <View className="flex-1 bg-white rounded-2xl p-4">
+            <Text className="text-sm text-gray-500 mt-1">{t("dashboard.activeProjects")}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/invoices")}
+            className="flex-1 bg-white rounded-2xl p-4"
+          >
             <Text className="text-3xl font-bold text-gray-900">
               €{data.unpaidAmount.toFixed(0)}
             </Text>
-            <Text className="text-sm text-gray-500 mt-1">Unpaid invoices</Text>
-          </View>
+            <Text className="text-sm text-gray-500 mt-1">{t("dashboard.unpaidInvoices")}</Text>
+          </TouchableOpacity>
         </View>
 
         <View className="flex-row gap-3 mb-8">
           <TouchableOpacity
-            onPress={() =>
-              Alert.alert("Coming soon", "New client form lands in task 1.6.")
-            }
+            onPress={() => router.push("/(app)/clients/new")}
             className="flex-1 bg-primary rounded-xl py-3 flex-row items-center justify-center gap-2"
           >
             <Plus size={16} color="white" />
-            <Text className="text-white font-semibold text-sm">New client</Text>
+            <Text className="text-white font-semibold text-sm">{t("dashboard.newClient")}</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={() =>
-              Alert.alert(
-                "Coming soon",
-                "New invoice form lands in task 3.2.",
-              )
-            }
+            onPress={() => router.push("/(app)/invoices/new")}
             className="flex-1 border border-primary rounded-xl py-3 flex-row items-center justify-center gap-2"
           >
             <Plus size={16} color="#1D9E75" />
             <Text className="text-primary font-semibold text-sm">
-              New invoice
+              {t("dashboard.newInvoice")}
             </Text>
           </TouchableOpacity>
         </View>

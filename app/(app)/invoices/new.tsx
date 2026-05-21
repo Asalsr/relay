@@ -1,0 +1,649 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ScrollView,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+  Modal,
+  FlatList,
+} from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { ChevronDown, Check, Plus, X } from "lucide-react-native";
+import { supabase } from "../../../lib/supabase";
+
+type Client = { id: string; name: string; company: string | null };
+type Project = { id: string; title: string; client_id: string };
+type LineItem = {
+  key: string;
+  description: string;
+  quantity: string;
+  unit_price: string;
+};
+
+const CURRENCIES = ["EUR", "USD", "GBP", "SEK"];
+
+export default function NewInvoiceScreen() {
+  const { clientId: preselectedClientId, projectId: preselectedProjectId } =
+    useLocalSearchParams<{ clientId?: string; projectId?: string }>();
+
+  const [clients, setClients] = useState<Client[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loadingClients, setLoadingClients] = useState(true);
+
+  const [clientId, setClientId] = useState<string | null>(
+    preselectedClientId ?? null,
+  );
+  const [projectId, setProjectId] = useState<string | null>(
+    preselectedProjectId ?? null,
+  );
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [lineItems, setLineItems] = useState<LineItem[]>([
+    {
+      key: String(Math.random()),
+      description: "",
+      quantity: "1",
+      unit_price: "",
+    },
+  ]);
+  const [taxRate, setTaxRate] = useState("");
+  const [currency, setCurrency] = useState("EUR");
+  const [dueDate, setDueDate] = useState("");
+  const [notes, setNotes] = useState("");
+
+  const [clientPickerOpen, setClientPickerOpen] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    Promise.all([
+      supabase.from("clients").select("id, name, company").order("name"),
+      supabase.from("projects").select("id, title, client_id").order("created_at", { ascending: false }),
+      supabase.from("invoices").select("invoice_number"),
+    ]).then(([clientsRes, projectsRes, invoicesRes]) => {
+      setClients((clientsRes.data as Client[]) ?? []);
+      setProjects((projectsRes.data as Project[]) ?? []);
+      setInvoiceNumber(suggestNextInvoiceNumber(invoicesRes.data ?? []));
+      setLoadingClients(false);
+    });
+  }, []);
+
+  const selectedClient = clients.find((c) => c.id === clientId) ?? null;
+  const selectedProject = projects.find((p) => p.id === projectId) ?? null;
+  const projectsForClient = projects.filter((p) => p.client_id === clientId);
+
+  const { subtotal, taxAmount, total } = useMemo(() => {
+    const sub = lineItems.reduce((s, li) => {
+      const q = parseFloat(li.quantity) || 0;
+      const up = parseFloat(li.unit_price) || 0;
+      return s + q * up;
+    }, 0);
+    const rate = parseFloat(taxRate) || 0;
+    const tax = sub * (rate / 100);
+    return {
+      subtotal: round2(sub),
+      taxAmount: round2(tax),
+      total: round2(sub + tax),
+    };
+  }, [lineItems, taxRate]);
+
+  function addLine() {
+    setLineItems((prev) => [
+      ...prev,
+      {
+        key: String(Math.random()),
+        description: "",
+        quantity: "1",
+        unit_price: "",
+      },
+    ]);
+  }
+
+  function removeLine(key: string) {
+    setLineItems((prev) =>
+      prev.length === 1 ? prev : prev.filter((li) => li.key !== key),
+    );
+  }
+
+  function updateLine(key: string, field: keyof LineItem, value: string) {
+    setLineItems((prev) =>
+      prev.map((li) => (li.key === key ? { ...li, [field]: value } : li)),
+    );
+  }
+
+  async function handleSave() {
+    if (!clientId) {
+      Alert.alert("Client required", "Please select a client.");
+      return;
+    }
+    const cleanedItems = lineItems
+      .map((li) => ({
+        description: li.description.trim(),
+        quantity: parseFloat(li.quantity) || 0,
+        unit_price: parseFloat(li.unit_price) || 0,
+      }))
+      .filter((li) => li.description && li.quantity > 0);
+    if (cleanedItems.length === 0) {
+      Alert.alert(
+        "Add at least one line",
+        "Each line needs a description and a positive quantity.",
+      );
+      return;
+    }
+    if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+      Alert.alert("Date format", "Due date should be YYYY-MM-DD or empty.");
+      return;
+    }
+
+    setSaving(true);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setSaving(false);
+      Alert.alert("Not signed in", "Please sign in again.");
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("invoices")
+      .insert({
+        user_id: user.id,
+        client_id: clientId,
+        project_id: projectId,
+        invoice_number: invoiceNumber.trim() || null,
+        line_items: cleanedItems,
+        subtotal,
+        tax_rate: parseFloat(taxRate) || 0,
+        tax_amount: taxAmount,
+        total,
+        currency,
+        status: "draft",
+        due_date: dueDate || null,
+        notes: notes.trim() || null,
+      })
+      .select("id")
+      .single();
+
+    setSaving(false);
+    if (error) {
+      Alert.alert("Could not save", error.message);
+      return;
+    }
+    if (data?.id) router.replace(`/(app)/invoices/${data.id}`);
+  }
+
+  if (loadingClients) {
+    return (
+      <View className="flex-1 items-center justify-center bg-surface">
+        <ActivityIndicator color="#1D9E75" />
+      </View>
+    );
+  }
+
+  if (clients.length === 0) {
+    return (
+      <View className="flex-1 items-center justify-center bg-surface px-8">
+        <Text className="text-base text-gray-700 text-center mb-4">
+          You need a client before you can create an invoice.
+        </Text>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            router.push("/(app)/clients/new");
+          }}
+          className="bg-primary rounded-xl px-5 py-3"
+        >
+          <Text className="text-white font-semibold">Add a client</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  const symbol = currencySymbol(currency);
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      className="flex-1 bg-surface"
+    >
+      <ScrollView
+        contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Field label="Client" required>
+          <TouchableOpacity
+            onPress={() => setClientPickerOpen(true)}
+            className="bg-white rounded-xl px-4 py-3 border border-gray-100 flex-row items-center justify-between"
+          >
+            <Text
+              className={`text-base ${selectedClient ? "text-gray-900" : "text-gray-400"}`}
+            >
+              {selectedClient
+                ? selectedClient.name +
+                  (selectedClient.company ? ` · ${selectedClient.company}` : "")
+                : "Choose a client"}
+            </Text>
+            <ChevronDown size={18} color="#9B9B97" />
+          </TouchableOpacity>
+        </Field>
+
+        {clientId && projectsForClient.length > 0 && (
+          <Field label="Project">
+            <TouchableOpacity
+              onPress={() => setProjectPickerOpen(true)}
+              className="bg-white rounded-xl px-4 py-3 border border-gray-100 flex-row items-center justify-between"
+            >
+              <Text
+                className={`text-base ${selectedProject ? "text-gray-900" : "text-gray-400"}`}
+              >
+                {selectedProject?.title ?? "Optional"}
+              </Text>
+              <ChevronDown size={18} color="#9B9B97" />
+            </TouchableOpacity>
+          </Field>
+        )}
+
+        <Field label="Invoice number">
+          <TextInput
+            className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+            placeholder="INV-001"
+            value={invoiceNumber}
+            onChangeText={setInvoiceNumber}
+            autoCapitalize="characters"
+            autoCorrect={false}
+          />
+        </Field>
+
+        <View className="mt-2 mb-2 flex-row items-center justify-between">
+          <Text className="text-sm font-medium text-gray-700">
+            Line items <Text className="text-red-500">*</Text>
+          </Text>
+          <TouchableOpacity onPress={addLine} className="flex-row items-center">
+            <Plus size={14} color="#1D9E75" />
+            <Text className="text-sm font-medium text-primary ml-1">
+              Add line
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {lineItems.map((li) => (
+          <LineItemRow
+            key={li.key}
+            line={li}
+            symbol={symbol}
+            onChange={(field, value) => updateLine(li.key, field, value)}
+            onRemove={() => removeLine(li.key)}
+            canRemove={lineItems.length > 1}
+          />
+        ))}
+
+        <View className="bg-white rounded-2xl p-4 mt-2 mb-4">
+          <SummaryRow label="Subtotal" value={`${symbol}${subtotal.toFixed(2)}`} />
+          <View className="flex-row items-center justify-between mt-2">
+            <Text className="text-sm text-gray-600">Tax rate (%)</Text>
+            <TextInput
+              className="bg-surface rounded-lg px-3 py-1.5 text-base text-gray-900 border border-gray-100 w-20 text-right"
+              placeholder="0"
+              keyboardType="decimal-pad"
+              value={taxRate}
+              onChangeText={(t) => setTaxRate(t.replace(/[^0-9.]/g, ""))}
+            />
+          </View>
+          <SummaryRow label="Tax" value={`${symbol}${taxAmount.toFixed(2)}`} />
+          <View className="h-px bg-gray-100 my-2" />
+          <SummaryRow
+            label="Total"
+            value={`${symbol}${total.toFixed(2)}`}
+            bold
+          />
+        </View>
+
+        <View className="flex-row gap-3">
+          <View className="flex-1">
+            <Field label="Currency">
+              <CurrencyPicker value={currency} onChange={setCurrency} />
+            </Field>
+          </View>
+          <View className="flex-1">
+            <Field label="Due date">
+              <TextInput
+                className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+                placeholder="YYYY-MM-DD"
+                value={dueDate}
+                onChangeText={setDueDate}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </Field>
+          </View>
+        </View>
+
+        <Field label="Notes">
+          <TextInput
+            className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+            placeholder="Visible to the client"
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            numberOfLines={3}
+            style={{ minHeight: 80, textAlignVertical: "top" }}
+          />
+        </Field>
+
+        <TouchableOpacity
+          onPress={handleSave}
+          disabled={saving}
+          className={`rounded-xl py-4 items-center mt-2 ${saving ? "bg-primary/60" : "bg-primary"}`}
+        >
+          <Text className="text-white font-semibold text-base">
+            {saving ? "Saving..." : "Save as draft"}
+          </Text>
+        </TouchableOpacity>
+        <Text className="text-xs text-gray-400 text-center mt-3">
+          You'll be able to send it from the invoice detail page.
+        </Text>
+      </ScrollView>
+
+      <PickerModal
+        visible={clientPickerOpen}
+        title="Choose a client"
+        items={clients.map((c) => ({
+          id: c.id,
+          label: c.name,
+          sub: c.company,
+        }))}
+        selectedId={clientId}
+        onClose={() => setClientPickerOpen(false)}
+        onSelect={(id) => {
+          setClientId(id);
+          if (id !== clientId) setProjectId(null);
+          setClientPickerOpen(false);
+        }}
+      />
+      <PickerModal
+        visible={projectPickerOpen}
+        title="Choose a project"
+        items={projectsForClient.map((p) => ({ id: p.id, label: p.title }))}
+        selectedId={projectId}
+        clearable
+        onClose={() => setProjectPickerOpen(false)}
+        onSelect={(id) => {
+          setProjectId(id);
+          setProjectPickerOpen(false);
+        }}
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+function LineItemRow({
+  line,
+  symbol,
+  onChange,
+  onRemove,
+  canRemove,
+}: {
+  line: LineItem;
+  symbol: string;
+  onChange: (field: keyof LineItem, value: string) => void;
+  onRemove: () => void;
+  canRemove: boolean;
+}) {
+  const lineTotal =
+    (parseFloat(line.quantity) || 0) * (parseFloat(line.unit_price) || 0);
+  return (
+    <View className="bg-white rounded-2xl p-3 mb-2">
+      <View className="flex-row items-start">
+        <TextInput
+          className="flex-1 bg-surface rounded-lg px-3 py-2 text-base text-gray-900 border border-gray-100"
+          placeholder="Description"
+          value={line.description}
+          onChangeText={(t) => onChange("description", t)}
+          multiline
+        />
+        {canRemove && (
+          <TouchableOpacity onPress={onRemove} className="p-2 ml-1">
+            <X size={16} color="#9B9B97" />
+          </TouchableOpacity>
+        )}
+      </View>
+      <View className="flex-row mt-2 gap-2 items-center">
+        <View className="flex-1">
+          <Text className="text-xs text-gray-400 mb-1">Qty</Text>
+          <TextInput
+            className="bg-surface rounded-lg px-3 py-2 text-base text-gray-900 border border-gray-100"
+            placeholder="1"
+            keyboardType="decimal-pad"
+            value={line.quantity}
+            onChangeText={(t) => onChange("quantity", t.replace(/[^0-9.]/g, ""))}
+          />
+        </View>
+        <View className="flex-1">
+          <Text className="text-xs text-gray-400 mb-1">Unit price</Text>
+          <TextInput
+            className="bg-surface rounded-lg px-3 py-2 text-base text-gray-900 border border-gray-100"
+            placeholder="0.00"
+            keyboardType="decimal-pad"
+            value={line.unit_price}
+            onChangeText={(t) => onChange("unit_price", t.replace(/[^0-9.]/g, ""))}
+          />
+        </View>
+        <View className="flex-1">
+          <Text className="text-xs text-gray-400 mb-1">Line total</Text>
+          <View className="bg-surface rounded-lg px-3 py-2 border border-gray-100">
+            <Text className="text-base text-gray-900">
+              {symbol}
+              {round2(lineTotal).toFixed(2)}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function Field({
+  label,
+  required,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <View className="mb-4">
+      <Text className="text-sm font-medium text-gray-700 mb-2">
+        {label}
+        {required && <Text className="text-red-500"> *</Text>}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function SummaryRow({
+  label,
+  value,
+  bold,
+}: {
+  label: string;
+  value: string;
+  bold?: boolean;
+}) {
+  return (
+    <View className="flex-row items-center justify-between mt-2">
+      <Text
+        className={`text-sm ${bold ? "font-semibold text-gray-900" : "text-gray-600"}`}
+      >
+        {label}
+      </Text>
+      <Text
+        className={`${bold ? "text-base font-semibold text-gray-900" : "text-sm text-gray-900"}`}
+      >
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function CurrencyPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <TouchableOpacity
+        onPress={() => setOpen(true)}
+        className="bg-white rounded-xl px-4 py-3 border border-gray-100 flex-row items-center justify-between"
+      >
+        <Text className="text-base text-gray-900">{value}</Text>
+        <ChevronDown size={18} color="#9B9B97" />
+      </TouchableOpacity>
+      <Modal
+        visible={open}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setOpen(false)}
+      >
+        <TouchableOpacity
+          className="flex-1 bg-black/40 items-center justify-center"
+          activeOpacity={1}
+          onPress={() => setOpen(false)}
+        >
+          <View className="bg-white rounded-2xl w-64 overflow-hidden">
+            {CURRENCIES.map((c, i) => (
+              <View key={c}>
+                <TouchableOpacity
+                  onPress={() => {
+                    onChange(c);
+                    setOpen(false);
+                  }}
+                  className="px-4 py-3 flex-row items-center justify-between"
+                >
+                  <Text className="text-base text-gray-900">{c}</Text>
+                  {value === c && <Check size={18} color="#1D9E75" />}
+                </TouchableOpacity>
+                {i < CURRENCIES.length - 1 && (
+                  <View className="h-px bg-gray-100" />
+                )}
+              </View>
+            ))}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </>
+  );
+}
+
+function PickerModal({
+  visible,
+  title,
+  items,
+  selectedId,
+  onClose,
+  onSelect,
+  clearable,
+}: {
+  visible: boolean;
+  title: string;
+  items: Array<{ id: string; label: string; sub?: string | null }>;
+  selectedId: string | null;
+  onClose: () => void;
+  onSelect: (id: string | null) => void;
+  clearable?: boolean;
+}) {
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <TouchableOpacity
+        className="flex-1 bg-black/40 items-center justify-center px-4"
+        activeOpacity={1}
+        onPress={onClose}
+      >
+        <View
+          className="bg-white rounded-2xl w-full max-w-md overflow-hidden"
+          style={{ maxHeight: "70%" }}
+        >
+          <View className="px-4 pt-4 pb-2 flex-row items-center justify-between">
+            <Text className="text-base font-semibold text-gray-900">{title}</Text>
+            {clearable && (
+              <TouchableOpacity onPress={() => onSelect(null)}>
+                <Text className="text-sm text-gray-500">Clear</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <FlatList
+            data={items}
+            keyExtractor={(item) => item.id}
+            ItemSeparatorComponent={() => (
+              <View className="h-px bg-gray-100 ml-4" />
+            )}
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                onPress={() => onSelect(item.id)}
+                className="px-4 py-3 flex-row items-center justify-between"
+              >
+                <View className="flex-1">
+                  <Text className="text-base text-gray-900">{item.label}</Text>
+                  {item.sub && (
+                    <Text className="text-xs text-gray-500 mt-0.5">
+                      {item.sub}
+                    </Text>
+                  )}
+                </View>
+                {selectedId === item.id && (
+                  <Check size={18} color="#1D9E75" />
+                )}
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
+function suggestNextInvoiceNumber(
+  existing: Array<{ invoice_number?: string | null }>,
+): string {
+  let max = 0;
+  for (const row of existing) {
+    const m = (row.invoice_number ?? "").match(/(\d+)\s*$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > max) max = n;
+    }
+  }
+  return `INV-${String(max + 1).padStart(3, "0")}`;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function currencySymbol(code: string | null | undefined) {
+  switch ((code ?? "EUR").toUpperCase()) {
+    case "USD":
+      return "$";
+    case "GBP":
+      return "£";
+    case "SEK":
+      return "kr ";
+    default:
+      return "€";
+  }
+}

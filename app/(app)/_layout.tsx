@@ -1,4 +1,5 @@
 import { Tabs } from "expo-router";
+import { useTranslation } from "react-i18next";
 import {
   LayoutDashboard,
   Users,
@@ -7,6 +8,7 @@ import {
 } from "lucide-react-native";
 
 export default function AppLayout() {
+  const { t } = useTranslation();
   return (
     <Tabs
       screenOptions={{
@@ -30,7 +32,7 @@ export default function AppLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Dashboard",
+          title: t("tabs.dashboard"),
           tabBarIcon: ({ color, size }) => (
             <LayoutDashboard size={size} color={color} />
           ),
@@ -39,7 +41,7 @@ export default function AppLayout() {
       <Tabs.Screen
         name="clients"
         options={{
-          title: "Clients",
+          title: t("tabs.clients"),
           tabBarIcon: ({ color, size }) => <Users size={size} color={color} />,
           headerShown: false,
         }}
@@ -47,7 +49,7 @@ export default function AppLayout() {
       <Tabs.Screen
         name="invoices"
         options={{
-          title: "Invoices",
+          title: t("tabs.invoices"),
           tabBarIcon: ({ color, size }) => (
             <FileText size={size} color={color} />
           ),
@@ -57,12 +59,15 @@ export default function AppLayout() {
       <Tabs.Screen
         name="settings"
         options={{
-          title: "Settings",
+          title: t("tabs.settings"),
           tabBarIcon: ({ color, size }) => (
             <Settings size={size} color={color} />
           ),
+          headerShown: false,
         }}
       />
+      <Tabs.Screen name="projects" options={{ href: null, headerShown: false }} />
+      <Tabs.Screen name="summaries" options={{ href: null, headerShown: false }} />
     </Tabs>
   );
 }
