@@ -54,6 +54,9 @@ export default function DateField({
           backgroundColor: "transparent",
           fontFamily: "inherit",
           width: "100%",
+          // Force the browser's date-picker popup to render in light mode so
+          // the calendar numbers stay readable regardless of the user's OS theme.
+          colorScheme: "light",
         },
       })}
     </View>

@@ -12,7 +12,7 @@ import {
   Modal,
   FlatList,
 } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, Check, Plus, X } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import DateField from "../../../components/DateField";
@@ -29,8 +29,17 @@ type LineItem = {
 const CURRENCIES = ["EUR", "USD", "GBP", "SEK"];
 
 export default function NewInvoiceScreen() {
-  const { clientId: preselectedClientId, projectId: preselectedProjectId } =
-    useLocalSearchParams<{ clientId?: string; projectId?: string }>();
+  const {
+    clientId: preselectedClientId,
+    projectId: preselectedProjectId,
+    id: editingId,
+  } = useLocalSearchParams<{
+    clientId?: string;
+    projectId?: string;
+    id?: string;
+  }>();
+
+  const isEditing = !!editingId;
 
   const [clients, setClients] = useState<Client[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -65,13 +74,53 @@ export default function NewInvoiceScreen() {
       supabase.from("clients").select("id, name, company").order("name"),
       supabase.from("projects").select("id, title, client_id").order("created_at", { ascending: false }),
       supabase.from("invoices").select("invoice_number"),
-    ]).then(([clientsRes, projectsRes, invoicesRes]) => {
+      isEditing
+        ? supabase
+            .from("invoices")
+            .select(
+              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status",
+            )
+            .eq("id", editingId!)
+            .single()
+        : Promise.resolve({ data: null, error: null }),
+    ]).then(([clientsRes, projectsRes, invoicesRes, existingRes]) => {
       setClients((clientsRes.data as Client[]) ?? []);
       setProjects((projectsRes.data as Project[]) ?? []);
-      setInvoiceNumber(suggestNextInvoiceNumber(invoicesRes.data ?? []));
+
+      if (isEditing && existingRes.data) {
+        const inv = existingRes.data as any;
+        if (inv.status !== "draft") {
+          Alert.alert(
+            "Cannot edit",
+            "Only draft invoices can be edited. Once sent, an invoice is locked.",
+          );
+          router.replace(`/(app)/invoices/${inv.id}`);
+          return;
+        }
+        setClientId(inv.client_id);
+        setProjectId(inv.project_id ?? null);
+        setInvoiceNumber(inv.invoice_number ?? "");
+        setTaxRate(inv.tax_rate ? String(inv.tax_rate) : "");
+        setCurrency(inv.currency ?? "EUR");
+        setDueDate(inv.due_date ?? "");
+        setNotes(inv.notes ?? "");
+        const items = Array.isArray(inv.line_items) ? inv.line_items : [];
+        if (items.length) {
+          setLineItems(
+            items.map((li: any) => ({
+              key: String(Math.random()),
+              description: String(li.description ?? ""),
+              quantity: String(li.quantity ?? "1"),
+              unit_price: String(li.unit_price ?? ""),
+            })),
+          );
+        }
+      } else {
+        setInvoiceNumber(suggestNextInvoiceNumber(invoicesRes.data ?? []));
+      }
       setLoadingClients(false);
     });
-  }, []);
+  }, [editingId, isEditing]);
 
   const selectedClient = clients.find((c) => c.id === clientId) ?? null;
   const selectedProject = projects.find((p) => p.id === projectId) ?? null;
@@ -146,25 +195,38 @@ export default function NewInvoiceScreen() {
       return;
     }
 
-    const { data, error } = await supabase
-      .from("invoices")
-      .insert({
-        user_id: user.id,
-        client_id: clientId,
-        project_id: projectId,
-        invoice_number: invoiceNumber.trim() || null,
-        line_items: cleanedItems,
-        subtotal,
-        tax_rate: parseFloat(taxRate) || 0,
-        tax_amount: taxAmount,
-        total,
-        currency,
-        status: "draft",
-        due_date: dueDate || null,
-        notes: notes.trim() || null,
-      })
-      .select("id")
-      .single();
+    const payload = {
+      client_id: clientId,
+      project_id: projectId,
+      invoice_number: invoiceNumber.trim() || null,
+      line_items: cleanedItems,
+      subtotal,
+      tax_rate: parseFloat(taxRate) || 0,
+      tax_amount: taxAmount,
+      total,
+      currency,
+      due_date: dueDate || null,
+      notes: notes.trim() || null,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data, error } = isEditing
+      ? await supabase
+          .from("invoices")
+          .update(payload)
+          .eq("id", editingId!)
+          .eq("status", "draft")
+          .select("id")
+          .single()
+      : await supabase
+          .from("invoices")
+          .insert({
+            ...payload,
+            user_id: user.id,
+            status: "draft",
+          })
+          .select("id")
+          .single();
 
     setSaving(false);
     if (error) {
@@ -208,6 +270,9 @@ export default function NewInvoiceScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       className="flex-1 bg-surface"
     >
+      <Stack.Screen
+        options={{ title: isEditing ? "Edit invoice" : "New invoice" }}
+      />
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
@@ -331,7 +396,11 @@ export default function NewInvoiceScreen() {
           className={`rounded-xl py-4 items-center mt-2 ${saving ? "bg-primary/60" : "bg-primary"}`}
         >
           <Text className="text-white font-semibold text-base">
-            {saving ? "Saving..." : "Save as draft"}
+            {saving
+              ? "Saving..."
+              : isEditing
+                ? "Update draft"
+                : "Save as draft"}
           </Text>
         </TouchableOpacity>
         <Text className="text-xs text-gray-400 text-center mt-3">

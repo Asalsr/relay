@@ -71,6 +71,9 @@ export default function DashboardScreen() {
         .from("updates")
         .select("id, content, created_at, projects(title)")
         .eq("user_id", user.id)
+        // Exclude unapproved AI summary drafts — they already show in the
+        // "ready for review" banner above; double-listing them is noise.
+        .or("type.neq.ai_summary,is_client_visible.eq.true")
         .order("created_at", { ascending: false })
         .limit(5),
       supabase.from("users").select("full_name").eq("id", user.id).single(),

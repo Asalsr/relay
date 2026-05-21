@@ -20,6 +20,7 @@ import {
   User,
   Mail,
   Calendar,
+  Pencil,
 } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 
@@ -346,24 +347,37 @@ export default function InvoiceDetailScreen() {
         ) : null}
 
         {invoice.status === "draft" && (
-          <TouchableOpacity
-            onPress={handleSend}
-            disabled={sending}
-            className={`mx-4 mb-3 rounded-2xl py-4 flex-row items-center justify-center ${
-              sending ? "bg-primary/60" : "bg-primary"
-            }`}
-          >
-            {sending ? (
-              <ActivityIndicator color="white" />
-            ) : (
-              <>
-                <Send size={18} color="white" />
-                <Text className="ml-2 text-base text-white font-semibold">
-                  Send invoice
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity
+              onPress={() =>
+                router.push(`/(app)/invoices/new?id=${invoice.id}`)
+              }
+              className="mx-4 mb-2 rounded-2xl bg-white border border-primary py-4 flex-row items-center justify-center"
+            >
+              <Pencil size={18} color="#1D9E75" />
+              <Text className="ml-2 text-base text-primary font-semibold">
+                Edit draft
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={handleSend}
+              disabled={sending}
+              className={`mx-4 mb-3 rounded-2xl py-4 flex-row items-center justify-center ${
+                sending ? "bg-primary/60" : "bg-primary"
+              }`}
+            >
+              {sending ? (
+                <ActivityIndicator color="white" />
+              ) : (
+                <>
+                  <Send size={18} color="white" />
+                  <Text className="ml-2 text-base text-white font-semibold">
+                    Send invoice
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </>
         )}
 
         {(invoice.status === "sent" || invoice.status === "overdue") && (
