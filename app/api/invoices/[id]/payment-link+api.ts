@@ -26,7 +26,7 @@ export async function POST(
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
-      "id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url",
+      "id, user_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, users(stripe_account_id, stripe_charges_enabled)",
     )
     .eq("id", id)
     .single();
@@ -37,6 +37,34 @@ export async function POST(
   if (invoice.status === "paid" || invoice.status === "cancelled") {
     return Response.json(
       { error: `Invoice is ${invoice.status}; cannot create a link.` },
+      { status: 400 },
+    );
+  }
+
+  // Connected account check — every payment must land in the freelancer's
+  // own Stripe account, not the platform's. If they haven't connected yet,
+  // refuse the request and tell them to do so via Settings.
+  const owner = (invoice as any).users as
+    | { stripe_account_id: string | null; stripe_charges_enabled: boolean }
+    | null;
+  const stripeAccount = owner?.stripe_account_id;
+  if (!stripeAccount) {
+    return Response.json(
+      {
+        error:
+          "You haven't connected a Stripe account yet. Open Settings → Payments and connect Stripe before sending invoices.",
+        code: "stripe_not_connected",
+      },
+      { status: 400 },
+    );
+  }
+  if (!owner?.stripe_charges_enabled) {
+    return Response.json(
+      {
+        error:
+          "Your Stripe account hasn't finished onboarding. Open Settings → Payments and complete the remaining steps.",
+        code: "stripe_charges_disabled",
+      },
       { status: 400 },
     );
   }
@@ -60,37 +88,48 @@ export async function POST(
   }
 
   try {
-    // Stripe requires existing Price IDs in paymentLinks.create. Create a
-    // throw-away Price for each line item (Stripe lets us inline product_data,
-    // so no Product row is needed up front).
+    // All Stripe API calls below run *on behalf of* the freelancer's connected
+    // account by passing { stripeAccount }. The created Price + Payment Link
+    // live on their account, and any payment is charged into their balance —
+    // not the platform's.
+    const stripeOpts = { stripeAccount };
+
     const stripeLines = await Promise.all(
       lineItems.map(async (li) => {
-        const price = await stripe.prices.create({
-          currency,
-          unit_amount: Math.round(li.unit_price * 100),
-          product_data: { name: li.description },
-        });
+        const price = await stripe.prices.create(
+          {
+            currency,
+            unit_amount: Math.round(li.unit_price * 100),
+            product_data: { name: li.description },
+          },
+          stripeOpts,
+        );
         return { price: price.id, quantity: li.quantity };
       }),
     );
 
-    // Tax as a separate line so the buyer sees the breakdown.
     if (invoice.tax_amount && Number(invoice.tax_amount) > 0) {
-      const taxPrice = await stripe.prices.create({
-        currency,
-        unit_amount: Math.round(Number(invoice.tax_amount) * 100),
-        product_data: { name: "Tax" },
-      });
+      const taxPrice = await stripe.prices.create(
+        {
+          currency,
+          unit_amount: Math.round(Number(invoice.tax_amount) * 100),
+          product_data: { name: "Tax" },
+        },
+        stripeOpts,
+      );
       stripeLines.push({ price: taxPrice.id, quantity: 1 });
     }
 
-    const paymentLink = await stripe.paymentLinks.create({
-      line_items: stripeLines,
-      metadata: {
-        invoice_id: invoice.id,
-        invoice_number: invoice.invoice_number ?? "",
+    const paymentLink = await stripe.paymentLinks.create(
+      {
+        line_items: stripeLines,
+        metadata: {
+          invoice_id: invoice.id,
+          invoice_number: invoice.invoice_number ?? "",
+        },
       },
-    });
+      stripeOpts,
+    );
 
     const { error: updateErr } = await supabaseAdmin
       .from("invoices")
