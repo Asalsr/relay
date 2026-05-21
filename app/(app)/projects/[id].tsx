@@ -14,6 +14,7 @@ import UpdateFeed from "../../../components/UpdateFeed";
 import PostUpdateSheet from "../../../components/PostUpdateSheet";
 import FilesList from "../../../components/FilesList";
 import MessagesThread from "../../../components/MessagesThread";
+import MilestoneTracker from "../../../components/MilestoneTracker";
 
 type Project = {
   id: string;
@@ -283,6 +284,8 @@ function InfoTab({
           </>
         )}
       </View>
+
+      <MilestoneTracker projectId={project.id} currency={project.currency} />
 
       <SectionTitle>Status</SectionTitle>
       <View className="mx-4 flex-row flex-wrap gap-2 mb-6">
