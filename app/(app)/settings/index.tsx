@@ -194,7 +194,8 @@ export default function SettingsScreen() {
         Platform.OS === "web" && typeof window !== "undefined"
           ? window.location.origin
           : undefined;
-      const res = await fetch(apiUrl("/api/stripe/connect"), {
+      const resolved = apiUrl("/api/stripe/connect");
+      const res = await fetch(resolved, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, returnUrl: origin }),
@@ -207,8 +208,18 @@ export default function SettingsScreen() {
         Linking.openURL(body.url);
       }
     } catch (e: any) {
-      Alert.alert("Could not start onboarding", e?.message ?? "Unknown error");
+      crossAlert("Could not start onboarding", e?.message ?? "Unknown error");
       setConnecting(false);
+    }
+  }
+
+  // RN Web's Alert.alert silently no-ops in some configurations, hiding errors.
+  // window.alert is reliable on web; Alert.alert is reliable on native.
+  function crossAlert(title: string, message: string) {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
   }
 
