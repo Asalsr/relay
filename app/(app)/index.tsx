@@ -10,7 +10,7 @@ import {
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { supabase } from "../../lib/supabase";
-import { Plus, Sparkles } from "lucide-react-native";
+import { Plus, Sparkles, CreditCard } from "lucide-react-native";
 
 interface RecentUpdate {
   id: string;
@@ -25,6 +25,7 @@ interface DashboardData {
   unpaidAmount: number;
   recentUpdates: RecentUpdate[];
   pendingSummaries: number;
+  stripeConnected: boolean;
 }
 
 export default function DashboardScreen() {
@@ -35,6 +36,7 @@ export default function DashboardScreen() {
     unpaidAmount: 0,
     recentUpdates: [],
     pendingSummaries: 0,
+    stripeConnected: false,
   });
   const [refreshing, setRefreshing] = useState(false);
   const [userName, setUserName] = useState("");
@@ -76,7 +78,11 @@ export default function DashboardScreen() {
         .or("type.neq.ai_summary,is_client_visible.eq.true")
         .order("created_at", { ascending: false })
         .limit(5),
-      supabase.from("users").select("full_name").eq("id", user.id).single(),
+      supabase
+        .from("users")
+        .select("full_name, stripe_account_id, stripe_charges_enabled")
+        .eq("id", user.id)
+        .single(),
       supabase
         .from("updates")
         .select("id", { count: "exact", head: true })
@@ -98,6 +104,9 @@ export default function DashboardScreen() {
       unpaidAmount: unpaid,
       recentUpdates: (updatesRes.data as unknown as RecentUpdate[]) || [],
       pendingSummaries: pendingRes.count || 0,
+      stripeConnected:
+        !!profileRes.data?.stripe_account_id &&
+        !!profileRes.data?.stripe_charges_enabled,
     });
   }
 
@@ -127,6 +136,21 @@ export default function DashboardScreen() {
         <Text className="text-base text-gray-500 mb-6">
           {t("dashboard.overview")}
         </Text>
+
+        {!data.stripeConnected && (
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/settings")}
+            className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 mb-3 flex-row items-center"
+          >
+            <CreditCard size={18} color="#B45309" />
+            <Text className="ml-2 text-sm text-amber-900 flex-1">
+              Connect Stripe to start accepting invoice payments.
+            </Text>
+            <Text className="text-sm text-amber-900 font-semibold">
+              Set up →
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {data.pendingSummaries > 0 && (
           <TouchableOpacity

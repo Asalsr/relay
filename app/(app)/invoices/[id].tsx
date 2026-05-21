@@ -85,16 +85,59 @@ export default function InvoiceDetailScreen() {
         { method: "POST" },
       );
       const body = await res.json();
-      if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
-      Alert.alert(
+      if (!res.ok) {
+        // Special-case the "Stripe not connected" / "onboarding incomplete"
+        // errors so the user gets a clear next step instead of a wall of text.
+        if (
+          body?.code === "stripe_not_connected" ||
+          body?.code === "stripe_charges_disabled"
+        ) {
+          setSending(false);
+          promptStripeSetup(body.code);
+          return;
+        }
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      crossAlert(
         body.reused ? "Existing link" : "Payment link created",
         "The invoice is marked as sent. Tap 'Copy link' to share it with your client, or open it to preview.",
       );
       await load();
     } catch (e: any) {
-      Alert.alert("Could not create link", e?.message ?? "Unknown error");
+      crossAlert("Could not create link", e?.message ?? "Unknown error");
     } finally {
       setSending(false);
+    }
+  }
+
+  function promptStripeSetup(code: string) {
+    const title =
+      code === "stripe_charges_disabled"
+        ? "Finish Stripe onboarding"
+        : "Connect Stripe first";
+    const message =
+      code === "stripe_charges_disabled"
+        ? "Your Stripe account is connected but hasn't finished onboarding. Open Settings to complete the remaining steps so you can accept payments."
+        : "You need to connect a Stripe account before you can send invoices. Open Settings to set it up — it takes about 3 minutes.";
+    const goToSettings = () => router.push("/(app)/settings");
+
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      if (window.confirm(`${title}\n\n${message}\n\nOpen Settings now?`)) {
+        goToSettings();
+      }
+    } else {
+      Alert.alert(title, message, [
+        { text: "Not now", style: "cancel" },
+        { text: "Open Settings", onPress: goToSettings },
+      ]);
+    }
+  }
+
+  function crossAlert(title: string, message: string) {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
   }
 
