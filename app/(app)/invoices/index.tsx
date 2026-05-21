@@ -64,7 +64,13 @@ export default function InvoicesScreen() {
   }, [invoices]);
 
   const filtered = invoices.filter((inv) => {
-    if (filter !== "all" && inv.status !== filter) return false;
+    if (filter !== "all") {
+      // Filter against the *displayed* status, not the raw DB column. "overdue"
+      // never lives in the DB — it's computed from sent + past-due — so a raw
+      // status check would hide all overdue rows from the Overdue pill.
+      const effective = computeDisplayStatus(inv.status, inv.due_date);
+      if (effective !== filter) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
@@ -171,11 +177,7 @@ export default function InvoicesScreen() {
 
 function InvoiceListRow({ invoice }: { invoice: InvoiceRow }) {
   const color = invoice.clients?.avatar_color || "#1D9E75";
-  const overdue =
-    invoice.status === "sent" &&
-    invoice.due_date &&
-    new Date(invoice.due_date) < new Date();
-  const displayStatus = overdue ? "overdue" : invoice.status;
+  const displayStatus = computeDisplayStatus(invoice.status, invoice.due_date);
   const symbol = currencySymbol(invoice.currency);
 
   return (
@@ -248,6 +250,20 @@ function EmptyState({ hasInvoices }: { hasInvoices: boolean }) {
       </Text>
     </View>
   );
+}
+
+function computeDisplayStatus(
+  status: InvoiceRow["status"],
+  dueDate: string | null,
+): InvoiceRow["status"] {
+  if (
+    status === "sent" &&
+    dueDate &&
+    new Date(dueDate + "T23:59:59") < new Date()
+  ) {
+    return "overdue";
+  }
+  return status;
 }
 
 function currencySymbol(code: string | null | undefined) {

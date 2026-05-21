@@ -213,12 +213,7 @@ export default function ClientDetailScreen() {
             invoices.map((inv, i) => (
               <View key={inv.id}>
                 <TouchableOpacity
-                  onPress={() =>
-                    Alert.alert(
-                      "Coming soon",
-                      "Invoice detail lands in task 3.3.",
-                    )
-                  }
+                  onPress={() => router.push(`/(app)/invoices/${inv.id}`)}
                   className="px-4 py-3 flex-row items-center"
                 >
                   <FileText size={18} color="#1D9E75" />

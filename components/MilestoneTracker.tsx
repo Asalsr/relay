@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { Plus, Check, Trash2, X } from "lucide-react-native";
 import { supabase } from "../lib/supabase";
+import DateField from "./DateField";
 
 type Milestone = {
   id: string;
@@ -67,10 +68,6 @@ export default function MilestoneTracker({
 
   async function handleAdd() {
     if (!title.trim()) return;
-    if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-      Alert.alert("Date format", "Due date should be YYYY-MM-DD or empty.");
-      return;
-    }
     if (amount && Number.isNaN(parseFloat(amount))) {
       Alert.alert("Invalid amount", "Amount must be a number.");
       return;
@@ -247,21 +244,22 @@ export default function MilestoneTracker({
               autoFocus
             />
             <View className="flex-row gap-2 mb-2">
-              <TextInput
-                className="flex-1 bg-surface rounded-lg px-3 py-2 text-base text-gray-900 border border-gray-100"
-                placeholder={`Amount (${symbol.trim() || "€"})`}
-                value={amount}
-                onChangeText={(t) => setAmount(t.replace(/[^0-9.]/g, ""))}
-                keyboardType="decimal-pad"
-              />
-              <TextInput
-                className="flex-1 bg-surface rounded-lg px-3 py-2 text-base text-gray-900 border border-gray-100"
-                placeholder="Due (YYYY-MM-DD)"
-                value={dueDate}
-                onChangeText={setDueDate}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
+              <View className="flex-1">
+                <TextInput
+                  className="bg-surface rounded-lg px-3 py-2 text-base text-gray-900 border border-gray-100"
+                  placeholder={`Amount (${symbol.trim() || "€"})`}
+                  value={amount}
+                  onChangeText={(t) => setAmount(t.replace(/[^0-9.]/g, ""))}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+              <View className="flex-1">
+                <DateField
+                  value={dueDate}
+                  onChange={setDueDate}
+                  placeholder="Due date"
+                />
+              </View>
             </View>
             <View className="flex-row gap-2">
               <TouchableOpacity

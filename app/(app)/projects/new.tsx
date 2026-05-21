@@ -15,6 +15,7 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, Check } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
+import DateField from "../../../components/DateField";
 
 type Client = { id: string; name: string; company: string | null };
 
@@ -64,13 +65,6 @@ export default function NewProjectScreen() {
     }
     if (budget && Number.isNaN(parseFloat(budget))) {
       Alert.alert("Budget invalid", "Budget must be a number.");
-      return;
-    }
-    if (!isValidDate(startDate) || !isValidDate(endDate)) {
-      Alert.alert(
-        "Date format",
-        "Dates should be YYYY-MM-DD (or left empty).",
-      );
       return;
     }
     setSaving(true);
@@ -197,25 +191,15 @@ export default function NewProjectScreen() {
         <View className="flex-row gap-3">
           <View className="flex-1">
             <Field label="Start date">
-              <TextInput
-                className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
-                placeholder="YYYY-MM-DD"
-                value={startDate}
-                onChangeText={setStartDate}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
+              <DateField value={startDate} onChange={setStartDate} />
             </Field>
           </View>
           <View className="flex-1">
             <Field label="End date">
-              <TextInput
-                className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
-                placeholder="YYYY-MM-DD"
+              <DateField
                 value={endDate}
-                onChangeText={setEndDate}
-                autoCapitalize="none"
-                autoCorrect={false}
+                onChange={setEndDate}
+                minimumDate={startDate ? new Date(startDate) : undefined}
               />
             </Field>
           </View>
@@ -384,9 +368,3 @@ function ClientPickerModal({
   );
 }
 
-function isValidDate(s: string): boolean {
-  if (!s) return true;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const d = new Date(s);
-  return !Number.isNaN(d.getTime());
-}

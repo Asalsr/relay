@@ -186,16 +186,6 @@ export default function ProjectDetailScreen() {
   );
 }
 
-function PlaceholderTab({ task, name }: { task: string; name: string }) {
-  return (
-    <View className="flex-1 items-center justify-center px-8">
-      <Text className="text-sm text-gray-400 text-center">
-        {name} — lands in task {task}.
-      </Text>
-    </View>
-  );
-}
-
 function InfoTab({
   project,
   onReload,

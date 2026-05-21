@@ -15,6 +15,7 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, Check, Plus, X } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
+import DateField from "../../../components/DateField";
 
 type Client = { id: string; name: string; company: string | null };
 type Project = { id: string; title: string; client_id: string };
@@ -132,10 +133,6 @@ export default function NewInvoiceScreen() {
         "Add at least one line",
         "Each line needs a description and a positive quantity.",
       );
-      return;
-    }
-    if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-      Alert.alert("Date format", "Due date should be YYYY-MM-DD or empty.");
       return;
     }
 
@@ -311,14 +308,7 @@ export default function NewInvoiceScreen() {
           </View>
           <View className="flex-1">
             <Field label="Due date">
-              <TextInput
-                className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
-                placeholder="YYYY-MM-DD"
-                value={dueDate}
-                onChangeText={setDueDate}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
+              <DateField value={dueDate} onChange={setDueDate} />
             </Field>
           </View>
         </View>
