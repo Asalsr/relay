@@ -17,6 +17,7 @@ import FilesList from "../../../components/FilesList";
 import MessagesThread from "../../../components/MessagesThread";
 import MilestoneTracker from "../../../components/MilestoneTracker";
 import TimeTracker from "../../../components/TimeTracker";
+import TasksList from "../../../components/TasksList";
 
 type Project = {
   id: string;
@@ -39,7 +40,7 @@ type Project = {
   } | null;
 };
 
-const TABS = ["Updates", "Files", "Time", "Messages", "Info"] as const;
+const TABS = ["Updates", "Tasks", "Files", "Time", "Messages", "Info"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function ProjectDetailScreen() {
@@ -175,6 +176,7 @@ export default function ProjectDetailScreen() {
         </View>
 
         {activeTab === "Updates" && <UpdateFeed projectId={project.id} />}
+        {activeTab === "Tasks" && <TasksList projectId={project.id} />}
         {activeTab === "Files" && (
           <FilesList
             projectId={project.id}

@@ -10,7 +10,7 @@ import {
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { supabase } from "../../lib/supabase";
-import { Plus, Sparkles, CreditCard, FileSignature, Repeat } from "lucide-react-native";
+import { Plus, Sparkles, CreditCard, FileSignature, Repeat, Receipt } from "lucide-react-native";
 import OnboardingChecklist, {
   EMPTY_ONBOARDING,
   type OnboardingState,
@@ -250,6 +250,15 @@ export default function DashboardScreen() {
             <Repeat size={16} color="#1D9E75" />
             <Text className="text-gray-700 font-medium text-sm">
               Recurring
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/expenses" as any)}
+            className="flex-1 bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+          >
+            <Receipt size={16} color="#1D9E75" />
+            <Text className="text-gray-700 font-medium text-sm">
+              Expenses
             </Text>
           </TouchableOpacity>
         </View>
