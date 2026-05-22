@@ -13,10 +13,11 @@ import {
   FlatList,
 } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { ChevronDown, Check, Plus, X, Info } from "lucide-react-native";
+import { ChevronDown, Check, Plus, X, Info, Clock } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { supabase } from "../../../lib/supabase";
 import DateField from "../../../components/DateField";
+import { formatHours } from "../../../lib/time";
 
 type Client = { id: string; name: string; company: string | null };
 type Project = { id: string; title: string; client_id: string };
@@ -25,6 +26,15 @@ type LineItem = {
   description: string;
   quantity: string;
   unit_price: string;
+};
+type UnbilledEntry = {
+  id: string;
+  project_id: string;
+  description: string | null;
+  duration_seconds: number;
+  hourly_rate: number | null;
+  started_at: string;
+  project_title: string;
 };
 
 const CURRENCIES = ["EUR", "USD", "GBP", "SEK"];
@@ -78,6 +88,11 @@ export default function NewInvoiceScreen() {
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [unbilled, setUnbilled] = useState<UnbilledEntry[]>([]);
+  const [timeSheetOpen, setTimeSheetOpen] = useState(false);
+  // Entries we've added to this invoice's line items — we stamp invoiced_in
+  // on these after the invoice is saved successfully.
+  const [stagedEntryIds, setStagedEntryIds] = useState<string[]>([]);
 
   useEffect(() => {
     Promise.all([
@@ -176,6 +191,91 @@ export default function NewInvoiceScreen() {
   const selectedClient = clients.find((c) => c.id === clientId) ?? null;
   const selectedProject = projects.find((p) => p.id === projectId) ?? null;
   const projectsForClient = projects.filter((p) => p.client_id === clientId);
+
+  // Whenever the chosen client (or project) changes, reload the un-invoiced
+  // billable time entries for that scope so we can surface them in the UI.
+  useEffect(() => {
+    if (!clientId) {
+      setUnbilled([]);
+      return;
+    }
+    const projectIds = projectsForClient.map((p) => p.id);
+    const scopedIds = projectId ? [projectId] : projectIds;
+    if (scopedIds.length === 0) {
+      setUnbilled([]);
+      return;
+    }
+    supabase
+      .from("time_entries")
+      .select(
+        "id, project_id, description, duration_seconds, hourly_rate, started_at, projects(title)",
+      )
+      .in("project_id", scopedIds)
+      .eq("billable", true)
+      .is("invoiced_in", null)
+      .not("ended_at", "is", null)
+      .order("started_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (error) {
+          console.warn("[new-invoice] unbilled load failed", error);
+          setUnbilled([]);
+          return;
+        }
+        setUnbilled(
+          (data ?? []).map((e: any) => ({
+            id: e.id,
+            project_id: e.project_id,
+            description: e.description,
+            duration_seconds: e.duration_seconds ?? 0,
+            hourly_rate: e.hourly_rate,
+            started_at: e.started_at,
+            project_title: e.projects?.title ?? "Project",
+          })),
+        );
+      });
+    // intentionally NOT including projectsForClient in deps — it's
+    // recomputed every render, would loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId, projectId, projects.length]);
+
+  // Filter out entries the user has already added in this session
+  const availableUnbilled = unbilled.filter(
+    (e) => !stagedEntryIds.includes(e.id),
+  );
+  const unbilledTotalSeconds = availableUnbilled.reduce(
+    (s, e) => s + (e.duration_seconds || 0),
+    0,
+  );
+  const unbilledTotalAmount = availableUnbilled.reduce(
+    (s, e) => s + (e.duration_seconds / 3600) * Number(e.hourly_rate ?? 0),
+    0,
+  );
+
+  function addTimeEntriesToInvoice(entries: UnbilledEntry[]) {
+    if (entries.length === 0) return;
+    const newLines: LineItem[] = entries.map((e) => {
+      const hours = +(e.duration_seconds / 3600).toFixed(2);
+      const desc = e.description
+        ? `${e.project_title} — ${e.description}`
+        : `${e.project_title} — time`;
+      return {
+        key: `time-${e.id}`,
+        description: desc,
+        quantity: String(hours),
+        unit_price: String(e.hourly_rate ?? 0),
+      };
+    });
+    // If the only existing line is the empty starter, replace it; otherwise append.
+    setLineItems((prev) => {
+      const starterEmpty =
+        prev.length === 1 &&
+        !prev[0].description.trim() &&
+        !parseFloat(prev[0].unit_price);
+      return starterEmpty ? newLines : [...prev, ...newLines];
+    });
+    setStagedEntryIds((prev) => [...prev, ...entries.map((e) => e.id)]);
+    setTimeSheetOpen(false);
+  }
 
   const { subtotal, discountValue, netSubtotal, taxAmount, total } = useMemo(() => {
     const sub = lineItems.reduce((s, li) => {
@@ -297,6 +397,28 @@ export default function NewInvoiceScreen() {
       Alert.alert("Could not save", error.message);
       return;
     }
+
+    // Stamp invoiced_in on any time entries we just rolled into this invoice.
+    // Fire-and-forget — if it fails, the entries will still appear as
+    // unbilled next time, which is the safer error mode than double-billing.
+    if (data?.id && stagedEntryIds.length > 0) {
+      supabase
+        .from("time_entries")
+        .update({
+          invoiced_in: data.id,
+          updated_at: new Date().toISOString(),
+        })
+        .in("id", stagedEntryIds)
+        .then(({ error: stampErr }) => {
+          if (stampErr) {
+            console.warn(
+              "[new-invoice] could not stamp time entries",
+              stampErr.message,
+            );
+          }
+        });
+    }
+
     if (data?.id) router.replace(`/(app)/invoices/${data.id}`);
   }
 
@@ -398,6 +520,29 @@ export default function NewInvoiceScreen() {
             autoCorrect={false}
           />
         </Field>
+
+        {availableUnbilled.length > 0 && (
+          <TouchableOpacity
+            onPress={() => setTimeSheetOpen(true)}
+            className="bg-primary/10 border border-primary/30 rounded-2xl px-4 py-3 mb-3 flex-row items-center"
+          >
+            <Clock size={18} color="#1D9E75" />
+            <View className="ml-2 flex-1">
+              <Text className="text-sm font-semibold text-gray-900">
+                {availableUnbilled.length} unbilled time{" "}
+                {availableUnbilled.length === 1 ? "entry" : "entries"} ·{" "}
+                {formatHours(unbilledTotalSeconds)}
+                {unbilledTotalAmount > 0
+                  ? ` · ${currencySymbol(currency)}${unbilledTotalAmount.toFixed(2)}`
+                  : ""}
+              </Text>
+              <Text className="text-xs text-gray-600 mt-0.5">
+                Tap to add them as line items
+              </Text>
+            </View>
+            <Text className="text-sm font-medium text-primary">Add →</Text>
+          </TouchableOpacity>
+        )}
 
         <View className="mt-2 mb-2 flex-row items-center justify-between">
           <Text className="text-sm font-medium text-gray-700">
@@ -622,7 +767,147 @@ export default function NewInvoiceScreen() {
           setProjectPickerOpen(false);
         }}
       />
+      <UnbilledTimeModal
+        visible={timeSheetOpen}
+        entries={availableUnbilled}
+        currency={currency}
+        onClose={() => setTimeSheetOpen(false)}
+        onAdd={addTimeEntriesToInvoice}
+      />
     </KeyboardAvoidingView>
+  );
+}
+
+function UnbilledTimeModal({
+  visible,
+  entries,
+  currency,
+  onClose,
+  onAdd,
+}: {
+  visible: boolean;
+  entries: UnbilledEntry[];
+  currency: string;
+  onClose: () => void;
+  onAdd: (entries: UnbilledEntry[]) => void;
+}) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (visible) {
+      // Pre-select everything by default — most freelancers will want all of it
+      setSelected(new Set(entries.map((e) => e.id)));
+    }
+  }, [visible, entries]);
+
+  const symbol = currencySymbol(currency);
+  const chosen = entries.filter((e) => selected.has(e.id));
+  const totalSeconds = chosen.reduce(
+    (s, e) => s + (e.duration_seconds || 0),
+    0,
+  );
+  const totalAmount = chosen.reduce(
+    (s, e) => s + (e.duration_seconds / 3600) * Number(e.hourly_rate ?? 0),
+    0,
+  );
+
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View className="flex-1 bg-black/40 justify-end">
+        <View className="bg-white rounded-t-3xl px-4 pt-4 pb-6" style={{ maxHeight: "85%" }}>
+          <View className="flex-row items-center mb-3">
+            <Text className="text-lg font-semibold text-gray-900 flex-1">
+              Add billable time
+            </Text>
+            <TouchableOpacity onPress={onClose} className="p-1">
+              <X size={22} color="#1A1A1A" />
+            </TouchableOpacity>
+          </View>
+
+          <FlatList
+            data={entries}
+            keyExtractor={(e) => e.id}
+            ListEmptyComponent={
+              <View className="px-2 py-6">
+                <Text className="text-sm text-gray-400 text-center">
+                  No unbilled time entries.
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => {
+              const checked = selected.has(item.id);
+              const earn =
+                (item.duration_seconds / 3600) * Number(item.hourly_rate ?? 0);
+              return (
+                <TouchableOpacity
+                  onPress={() => toggle(item.id)}
+                  className="flex-row items-center px-3 py-3 border-b border-gray-100"
+                >
+                  <View
+                    className={`w-5 h-5 rounded border mr-3 items-center justify-center ${
+                      checked
+                        ? "bg-primary border-primary"
+                        : "bg-white border-gray-300"
+                    }`}
+                  >
+                    {checked && <Check size={14} color="white" />}
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-sm text-gray-900" numberOfLines={1}>
+                      {item.description || "Untitled entry"}
+                    </Text>
+                    <Text className="text-xs text-gray-500 mt-0.5">
+                      {item.project_title} · {formatHours(item.duration_seconds)}
+                      {item.hourly_rate
+                        ? ` · ${symbol}${earn.toFixed(2)}`
+                        : ""}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+            style={{ maxHeight: 360 }}
+          />
+
+          <View className="mt-3 pt-3 border-t border-gray-100">
+            <View className="flex-row items-center justify-between mb-3">
+              <Text className="text-sm text-gray-600">
+                {selected.size} selected · {formatHours(totalSeconds)}
+              </Text>
+              <Text className="text-sm font-semibold text-gray-900">
+                {symbol}
+                {totalAmount.toFixed(2)}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => onAdd(chosen)}
+              disabled={chosen.length === 0}
+              className={`rounded-xl py-3 items-center ${
+                chosen.length === 0 ? "bg-primary/40" : "bg-primary"
+              }`}
+            >
+              <Text className="text-base text-white font-semibold">
+                Add as line items
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
