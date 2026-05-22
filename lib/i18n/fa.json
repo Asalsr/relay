@@ -230,5 +230,9 @@
   "portalLanguage": {
     "label": "زبان پورتال",
     "hint": "مشتری شما پورتال و اعلان‌های ایمیل را به این زبان می‌بیند. می‌توانید زبان خود را در تنظیمات متفاوت نگه دارید."
+  },
+  "efattura": {
+    "title": "Italian e-invoicing note",
+    "body": "Since January 2024, Italian P. IVA holders must issue invoices as FatturaPA XML via the SdI. Relay generates a PDF and payment link for client communication, but does NOT submit to the SdI. You still need to issue the e-fattura via your accountant or a dedicated tool."
   }
 }

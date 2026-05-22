@@ -22,6 +22,7 @@ import {
   Calendar,
   Pencil,
   Download,
+  Bell,
 } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import { apiUrl } from "../../../lib/api";
@@ -45,6 +46,7 @@ type Invoice = {
   notes: string | null;
   paid_at: string | null;
   stripe_payment_link_url: string | null;
+  reminder_log: { kind: string; sent_at: string }[] | null;
   client_id: string;
   project_id: string | null;
   clients: { id: string; name: string; email: string | null; company: string | null; avatar_color: string | null } | null;
@@ -63,7 +65,7 @@ export default function InvoiceDetailScreen() {
     const { data, error } = await supabase
       .from("invoices")
       .select(
-        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
+        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
       )
       .eq("id", id)
       .single();
@@ -196,6 +198,41 @@ export default function InvoiceDetailScreen() {
     Linking.openURL(url).catch(() =>
       Alert.alert("Could not open PDF", "Please try again."),
     );
+  }
+
+  async function handleSendReminder() {
+    if (!invoice) return;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      Alert.alert("Not signed in", "Please sign in again.");
+      return;
+    }
+    try {
+      const res = await fetch(
+        apiUrl(`/api/invoices/${invoice.id}/remind`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: user.id }),
+        },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        crossAlert("Could not send reminder", body?.error ?? "Unknown error");
+        return;
+      }
+      if (body.skipped) {
+        crossAlert(
+          "Reminder logged (email not configured)",
+          "Set RESEND_API_KEY to actually send reminders. The reminder was added to the audit log so you remember you tried.",
+        );
+      } else {
+        crossAlert("Reminder sent", "Your client just got a friendly nudge.");
+      }
+      await load();
+    } catch (e: any) {
+      crossAlert("Could not send reminder", e?.message ?? "Network error");
+    }
   }
 
   if (loading) {
@@ -404,6 +441,32 @@ export default function InvoiceDetailScreen() {
           </>
         ) : null}
 
+        {(invoice.status === "sent" || invoice.status === "overdue") && (
+          <View className="mx-4 mb-3 bg-white rounded-2xl overflow-hidden">
+            <TouchableOpacity
+              onPress={handleSendReminder}
+              className="px-4 py-4 flex-row items-center"
+            >
+              <Bell size={18} color="#1D9E75" />
+              <View className="ml-3 flex-1">
+                <Text className="text-base text-gray-900 font-semibold">
+                  Send a reminder
+                </Text>
+                <Text className="text-xs text-gray-500 mt-0.5">
+                  {(invoice.reminder_log ?? []).length === 0
+                    ? "No reminders sent yet."
+                    : `Last reminder ${formatRelativeReminder(
+                        (invoice.reminder_log ?? [])[
+                          (invoice.reminder_log ?? []).length - 1
+                        ],
+                      )}.`}
+                </Text>
+              </View>
+              <ExternalLink size={14} color="#9B9B97" />
+            </TouchableOpacity>
+          </View>
+        )}
+
         <TouchableOpacity
           onPress={handleDownloadPdf}
           className="mx-4 mb-3 rounded-2xl bg-white border border-gray-200 py-4 flex-row items-center justify-center"
@@ -488,6 +551,19 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
       {children}
     </Text>
   );
+}
+
+function formatRelativeReminder(
+  entry: { kind: string; sent_at: string } | undefined,
+): string {
+  if (!entry) return "never";
+  const t = new Date(entry.sent_at).getTime();
+  const diffMs = Date.now() - t;
+  const days = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+  if (days === 0) return "earlier today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  return new Date(entry.sent_at).toLocaleDateString();
 }
 
 function Row({

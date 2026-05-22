@@ -230,5 +230,9 @@
   "portalLanguage": {
     "label": "Lingua del portale",
     "hint": "Il tuo cliente vedrà il portale e le email in questa lingua. Puoi tenere la tua diversa nelle Impostazioni."
+  },
+  "efattura": {
+    "title": "Fatturazione elettronica italiana",
+    "body": "Dal gennaio 2024 tutti i titolari di Partita IVA italiana devono emettere fatture come FatturaPA XML tramite il Sistema di Interscambio (SdI). Relay genera il PDF e il link di pagamento per la comunicazione col cliente, ma NON invia all'SdI. Devi comunque emettere la e-fattura tramite il tuo commercialista, Fatture in Cloud, Aruba SdI Hub o simili."
   }
 }

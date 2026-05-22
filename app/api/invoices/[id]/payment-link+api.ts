@@ -46,7 +46,7 @@ export async function POST(
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
-      "id, user_id, client_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, users(stripe_account_id, stripe_charges_enabled)",
+      "id, user_id, client_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, users(stripe_account_id, stripe_charges_enabled, stripe_tax_enabled)",
     )
     .eq("id", id)
     .single();
@@ -65,9 +65,14 @@ export async function POST(
   // own Stripe account, not the platform's. If they haven't connected yet,
   // refuse the request and tell them to do so via Settings.
   const owner = (invoice as any).users as
-    | { stripe_account_id: string | null; stripe_charges_enabled: boolean }
+    | {
+        stripe_account_id: string | null;
+        stripe_charges_enabled: boolean;
+        stripe_tax_enabled: boolean | null;
+      }
     | null;
   const stripeAccount = owner?.stripe_account_id;
+  const useStripeTax = Boolean(owner?.stripe_tax_enabled);
   if (!stripeAccount) {
     return Response.json(
       {
@@ -114,12 +119,21 @@ export async function POST(
     // not the platform's.
     const stripeOpts = { stripeAccount };
 
+    // When Stripe Tax is enabled, prices need tax_behavior so Stripe knows
+    // whether to add VAT/sales-tax on top of (exclusive) or extract it from
+    // (inclusive) the listed amount. Default to exclusive — most freelancers
+    // present "net" prices and add VAT at checkout.
+    const taxBehavior: "exclusive" | undefined = useStripeTax
+      ? "exclusive"
+      : undefined;
+
     const stripeLines = await Promise.all(
       lineItems.map(async (li) => {
         const price = await stripe.prices.create(
           {
             currency,
             unit_amount: Math.round(li.unit_price * 100),
+            ...(taxBehavior ? { tax_behavior: taxBehavior } : {}),
             product_data: { name: li.description },
           },
           stripeOpts,
@@ -128,7 +142,14 @@ export async function POST(
       }),
     );
 
-    if (invoice.tax_amount && Number(invoice.tax_amount) > 0) {
+    // Skip our manually-computed tax line when Stripe Tax is on — Stripe will
+    // compute and add the tax line itself at checkout based on the customer's
+    // billing address.
+    if (
+      !useStripeTax &&
+      invoice.tax_amount &&
+      Number(invoice.tax_amount) > 0
+    ) {
       const taxPrice = await stripe.prices.create(
         {
           currency,
@@ -143,6 +164,12 @@ export async function POST(
     const paymentLink = await stripe.paymentLinks.create(
       {
         line_items: stripeLines,
+        ...(useStripeTax
+          ? {
+              automatic_tax: { enabled: true },
+              tax_id_collection: { enabled: true },
+            }
+          : {}),
         metadata: {
           invoice_id: invoice.id,
           invoice_number: invoice.invoice_number ?? "",

@@ -85,6 +85,9 @@ export default function SettingsScreen() {
   const [hasDemo, setHasDemo] = useState(false);
   const [clearingDemo, setClearingDemo] = useState(false);
 
+  const [stripeTaxEnabled, setStripeTaxEnabled] = useState(false);
+  const [togglingStripeTax, setTogglingStripeTax] = useState(false);
+
   const loadProfile = useCallback(async () => {
     setProfileLoading(true);
     const {
@@ -98,7 +101,7 @@ export default function SettingsScreen() {
     const { data } = await supabase
       .from("users")
       .select(
-        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path",
+        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path, stripe_tax_enabled",
       )
       .eq("id", user.id)
       .single();
@@ -121,6 +124,7 @@ export default function SettingsScreen() {
     setBusinessNameDraft(b.name);
     setAddressDraft(b.address);
     setTaxIdDraft(b.taxId);
+    setStripeTaxEnabled(Boolean(data?.stripe_tax_enabled));
 
     // Look for demo data so we can show "Remove demo data" if present.
     const { count: demoCount } = await supabase
@@ -132,6 +136,30 @@ export default function SettingsScreen() {
 
     setProfileLoading(false);
   }, []);
+
+  async function toggleStripeTax(next: boolean) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    setTogglingStripeTax(true);
+    const { error } = await supabase
+      .from("users")
+      .update({ stripe_tax_enabled: next })
+      .eq("id", user.id);
+    setTogglingStripeTax(false);
+    if (error) {
+      crossAlert(t("common.error"), error.message);
+      return;
+    }
+    setStripeTaxEnabled(next);
+    if (next) {
+      crossAlert(
+        "Stripe Tax is on",
+        "New payment links will use Stripe Tax for VAT/sales tax calculation. Make sure you've enabled Tax in your Stripe Express dashboard too.",
+      );
+    }
+  }
 
   async function handleClearDemo() {
     const {
@@ -763,6 +791,41 @@ export default function SettingsScreen() {
                 {connecting ? "Loading…" : "Continue onboarding"}
               </Text>
             </TouchableOpacity>
+          </>
+        )}
+
+        {stripeStatus.connected && stripeStatus.chargesEnabled && (
+          <>
+            <View className="h-px bg-gray-100 my-3" />
+            <View className="flex-row items-start">
+              <View className="flex-1 mr-3">
+                <Text className="text-sm font-medium text-gray-900">
+                  Stripe Tax (automatic VAT)
+                </Text>
+                <Text className="text-xs text-gray-500 mt-1 leading-5">
+                  Let Stripe calculate VAT / sales tax at checkout based on
+                  your client's country. Skips the manual tax field on
+                  invoices. Requires Tax to also be enabled in your Stripe
+                  Express dashboard.
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => toggleStripeTax(!stripeTaxEnabled)}
+                disabled={togglingStripeTax}
+                className={`mt-1 w-12 h-7 rounded-full justify-center ${
+                  stripeTaxEnabled ? "bg-primary" : "bg-gray-300"
+                }`}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: stripeTaxEnabled }}
+              >
+                <View
+                  className="w-5 h-5 rounded-full bg-white"
+                  style={{
+                    marginLeft: stripeTaxEnabled ? 24 : 4,
+                  }}
+                />
+              </TouchableOpacity>
+            </View>
           </>
         )}
       </View>

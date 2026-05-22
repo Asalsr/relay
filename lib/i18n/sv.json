@@ -230,5 +230,9 @@
   "portalLanguage": {
     "label": "Portalspråk",
     "hint": "Din kund ser portalen och e-postnotiser på detta språk. Du kan ha ett annat i Inställningar."
+  },
+  "efattura": {
+    "title": "Italian e-invoicing note",
+    "body": "Sedan januari 2024 måste alla italienska Partita IVA-innehavare utfärda fakturor som FatturaPA XML via Sistema di Interscambio (SdI). Relay skapar en PDF och en betalningslänk för kundkommunikation men skickar INTE till SdI. Du måste fortfarande utfärda e-fakturan via din revisor, Fatture in Cloud, Aruba SdI Hub eller liknande."
   }
 }

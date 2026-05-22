@@ -13,7 +13,8 @@ import {
   FlatList,
 } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { ChevronDown, Check, Plus, X } from "lucide-react-native";
+import { ChevronDown, Check, Plus, X, Info } from "lucide-react-native";
+import { useTranslation } from "react-i18next";
 import { supabase } from "../../../lib/supabase";
 import DateField from "../../../components/DateField";
 
@@ -39,7 +40,9 @@ export default function NewInvoiceScreen() {
     id?: string;
   }>();
 
+  const { t, i18n } = useTranslation();
   const isEditing = !!editingId;
+  const [showEFatturaNote, setShowEFatturaNote] = useState(false);
 
   const [clients, setClients] = useState<Client[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -119,6 +122,28 @@ export default function NewInvoiceScreen() {
         setInvoiceNumber(suggestNextInvoiceNumber(invoicesRes.data ?? []));
       }
       setLoadingClients(false);
+    });
+
+    // Italian e-fattura caveat. We can't generate FatturaPA XML or submit
+    // to the SdI, so Italian Partita IVA users still need a compliance tool
+    // (their accountant, Fatture in Cloud, Aruba SdI Hub, etc.). Surface a
+    // one-time-per-screen note rather than make people guess.
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (!user) return;
+      supabase
+        .from("users")
+        .select("business_country, business_tax_id, language")
+        .eq("id", user.id)
+        .single()
+        .then(({ data }) => {
+          if (!data) return;
+          const looksItalian =
+            (data.business_country ?? "").toUpperCase() === "IT" ||
+            /^\s*it/i.test(data.business_tax_id ?? "") ||
+            /\b(iva|p\.\s*iva)\b/i.test(data.business_tax_id ?? "") ||
+            (data.language === "it" && (data.business_country ?? "") === "");
+          setShowEFatturaNote(looksItalian);
+        });
     });
   }, [editingId, isEditing]);
 
@@ -277,6 +302,20 @@ export default function NewInvoiceScreen() {
         contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
       >
+        {showEFatturaNote && (
+          <View className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 mb-4 flex-row">
+            <Info size={18} color="#B45309" />
+            <View className="ml-2 flex-1">
+              <Text className="text-sm font-semibold text-amber-900 mb-1">
+                {t("efattura.title")}
+              </Text>
+              <Text className="text-xs text-amber-900 leading-5">
+                {t("efattura.body")}
+              </Text>
+            </View>
+          </View>
+        )}
+
         <Field label="Client" required>
           <TouchableOpacity
             onPress={() => setClientPickerOpen(true)}
