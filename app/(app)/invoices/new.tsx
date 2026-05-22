@@ -67,6 +67,9 @@ export default function NewInvoiceScreen() {
   const [currency, setCurrency] = useState("EUR");
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [discountAmount, setDiscountAmount] = useState("");
+  const [discountType, setDiscountType] = useState<"flat" | "percent">("flat");
+  const [discountLabel, setDiscountLabel] = useState("");
 
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -81,7 +84,7 @@ export default function NewInvoiceScreen() {
         ? supabase
             .from("invoices")
             .select(
-              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status",
+              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status, discount_amount, discount_type, discount_label",
             )
             .eq("id", editingId!)
             .single()
@@ -107,6 +110,13 @@ export default function NewInvoiceScreen() {
         setCurrency(inv.currency ?? "EUR");
         setDueDate(inv.due_date ?? "");
         setNotes(inv.notes ?? "");
+        setDiscountAmount(
+          inv.discount_amount && Number(inv.discount_amount) > 0
+            ? String(inv.discount_amount)
+            : "",
+        );
+        setDiscountType((inv.discount_type as "flat" | "percent") ?? "flat");
+        setDiscountLabel(inv.discount_label ?? "");
         const items = Array.isArray(inv.line_items) ? inv.line_items : [];
         if (items.length) {
           setLineItems(
@@ -151,20 +161,26 @@ export default function NewInvoiceScreen() {
   const selectedProject = projects.find((p) => p.id === projectId) ?? null;
   const projectsForClient = projects.filter((p) => p.client_id === clientId);
 
-  const { subtotal, taxAmount, total } = useMemo(() => {
+  const { subtotal, discountValue, netSubtotal, taxAmount, total } = useMemo(() => {
     const sub = lineItems.reduce((s, li) => {
       const q = parseFloat(li.quantity) || 0;
       const up = parseFloat(li.unit_price) || 0;
       return s + q * up;
     }, 0);
+    const rawDisc = parseFloat(discountAmount) || 0;
+    const disc =
+      discountType === "percent" ? sub * (rawDisc / 100) : Math.min(rawDisc, sub);
+    const net = Math.max(0, sub - disc);
     const rate = parseFloat(taxRate) || 0;
-    const tax = sub * (rate / 100);
+    const tax = net * (rate / 100);
     return {
       subtotal: round2(sub),
+      discountValue: round2(disc),
+      netSubtotal: round2(net),
       taxAmount: round2(tax),
-      total: round2(sub + tax),
+      total: round2(net + tax),
     };
-  }, [lineItems, taxRate]);
+  }, [lineItems, taxRate, discountAmount, discountType]);
 
   function addLine() {
     setLineItems((prev) => [
@@ -232,6 +248,9 @@ export default function NewInvoiceScreen() {
       currency,
       due_date: dueDate || null,
       notes: notes.trim() || null,
+      discount_amount: parseFloat(discountAmount) || 0,
+      discount_type: discountType,
+      discount_label: discountLabel.trim() || null,
       updated_at: new Date().toISOString(),
     };
 
@@ -385,6 +404,53 @@ export default function NewInvoiceScreen() {
 
         <View className="bg-white rounded-2xl p-4 mt-2 mb-4">
           <SummaryRow label="Subtotal" value={`${symbol}${subtotal.toFixed(2)}`} />
+
+          <View className="flex-row items-center justify-between mt-3">
+            <Text className="text-sm text-gray-600">Discount</Text>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                className="bg-surface rounded-lg px-3 py-1.5 text-base text-gray-900 border border-gray-100 w-20 text-right"
+                placeholder="0"
+                keyboardType="decimal-pad"
+                value={discountAmount}
+                onChangeText={(v) =>
+                  setDiscountAmount(v.replace(/[^0-9.]/g, ""))
+                }
+              />
+              <TouchableOpacity
+                onPress={() =>
+                  setDiscountType(discountType === "flat" ? "percent" : "flat")
+                }
+                className="bg-surface rounded-lg px-3 py-1.5 border border-gray-100"
+              >
+                <Text className="text-sm text-gray-900 font-medium">
+                  {discountType === "flat" ? symbol : "%"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          {discountValue > 0 && (
+            <>
+              <TextInput
+                className="bg-surface rounded-lg px-3 py-1.5 text-sm text-gray-700 border border-gray-100 mt-2"
+                placeholder="Discount label (optional) — e.g. Repeat client"
+                value={discountLabel}
+                onChangeText={setDiscountLabel}
+                maxLength={48}
+              />
+              <SummaryRow
+                label={`Discount${
+                  discountType === "percent" ? ` (${parseFloat(discountAmount) || 0}%)` : ""
+                }`}
+                value={`−${symbol}${discountValue.toFixed(2)}`}
+              />
+              <SummaryRow
+                label="After discount"
+                value={`${symbol}${netSubtotal.toFixed(2)}`}
+              />
+            </>
+          )}
+
           <View className="flex-row items-center justify-between mt-2">
             <Text className="text-sm text-gray-600">Tax rate (%)</Text>
             <TextInput

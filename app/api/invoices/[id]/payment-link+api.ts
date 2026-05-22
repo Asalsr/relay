@@ -46,7 +46,7 @@ export async function POST(
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
-      "id, user_id, client_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, users(stripe_account_id, stripe_charges_enabled, stripe_tax_enabled)",
+      "id, user_id, client_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, discount_amount, discount_type, discount_label, users(stripe_account_id, stripe_charges_enabled, stripe_tax_enabled)",
     )
     .eq("id", id)
     .single();
@@ -142,6 +142,36 @@ export async function POST(
       }),
     );
 
+    // Discount line: a negative-priced Stripe Price isn't allowed, so we
+    // model the discount as its own Stripe Coupon attached to the Payment
+    // Link instead. This keeps invoice line items intact for accounting.
+    let stripeDiscount: { coupon: string } | undefined;
+    const rawDiscount = Number(invoice.discount_amount ?? 0);
+    if (rawDiscount > 0) {
+      try {
+        const coupon = await stripe.coupons.create(
+          invoice.discount_type === "percent"
+            ? {
+                percent_off: Math.min(100, rawDiscount),
+                duration: "once",
+                name:
+                  invoice.discount_label ||
+                  `Discount ${rawDiscount}%`,
+              }
+            : {
+                amount_off: Math.round(rawDiscount * 100),
+                currency,
+                duration: "once",
+                name: invoice.discount_label || "Discount",
+              },
+          stripeOpts,
+        );
+        stripeDiscount = { coupon: coupon.id };
+      } catch (e) {
+        console.warn("[payment-link] coupon create failed", e);
+      }
+    }
+
     // Skip our manually-computed tax line when Stripe Tax is on — Stripe will
     // compute and add the tax line itself at checkout based on the customer's
     // billing address.
@@ -164,6 +194,7 @@ export async function POST(
     const paymentLink = await stripe.paymentLinks.create(
       {
         line_items: stripeLines,
+        ...(stripeDiscount ? { discounts: [stripeDiscount] } : {}),
         ...(useStripeTax
           ? {
               automatic_tax: { enabled: true },

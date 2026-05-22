@@ -35,6 +35,9 @@ export type InvoicePdfData = {
     notes: string | null;
     created_at: string;
     stripe_payment_link_url: string | null;
+    discount_amount?: number | null;
+    discount_type?: "flat" | "percent" | null;
+    discount_label?: string | null;
   };
   business: {
     name: string;
@@ -74,6 +77,7 @@ type Labels = {
   payOnline: string;
   taxId: string;
   thankYou: string;
+  discount: string;
 };
 
 const LABELS: Record<string, Labels> = {
@@ -98,6 +102,7 @@ const LABELS: Record<string, Labels> = {
     payOnline: "Pay online",
     taxId: "Tax ID",
     thankYou: "Thank you for your business.",
+    discount: "Discount",
   },
   it: {
     invoice: "FATTURA",
@@ -120,6 +125,7 @@ const LABELS: Record<string, Labels> = {
     payOnline: "Paga online",
     taxId: "P. IVA",
     thankYou: "Grazie per la collaborazione.",
+    discount: "Sconto",
   },
   sv: {
     invoice: "FAKTURA",
@@ -142,6 +148,7 @@ const LABELS: Record<string, Labels> = {
     payOnline: "Betala online",
     taxId: "Org.nr",
     thankYou: "Tack för förtroendet.",
+    discount: "Rabatt",
   },
   fa: {
     // Until Persian font is registered (Phase B), keep labels in English so the
@@ -167,6 +174,7 @@ const LABELS: Record<string, Labels> = {
     payOnline: "Pay online",
     taxId: "Tax ID",
     thankYou: "Thank you for your business.",
+    discount: "Discount",
   },
 };
 
@@ -576,6 +584,26 @@ export function InvoiceDocument({
               {formatCurrency(invoice.subtotal, invoice.currency, language)}
             </Text>
           </View>
+          {Number(invoice.discount_amount ?? 0) > 0 ? (
+            <View style={styles.totalsRow}>
+              <Text style={styles.totalsLabel}>
+                {invoice.discount_label || t.discount}
+                {invoice.discount_type === "percent"
+                  ? ` (${Number(invoice.discount_amount).toFixed(0)}%)`
+                  : ""}
+              </Text>
+              <Text style={styles.totalsValue}>
+                {`-${formatCurrency(
+                  invoice.discount_type === "percent"
+                    ? invoice.subtotal *
+                        (Number(invoice.discount_amount) / 100)
+                    : Number(invoice.discount_amount),
+                  invoice.currency,
+                  language,
+                )}`}
+              </Text>
+            </View>
+          ) : null}
           {Number(invoice.tax_rate) > 0 ? (
             <View style={styles.totalsRow}>
               <Text style={styles.totalsLabel}>

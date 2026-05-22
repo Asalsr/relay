@@ -41,7 +41,7 @@ export async function GET(
     .select(
       `id, user_id, client_id, invoice_number, line_items, subtotal, tax_rate,
        tax_amount, total, currency, status, due_date, paid_at, notes, created_at,
-       stripe_payment_link_url`,
+       stripe_payment_link_url, discount_amount, discount_type, discount_label`,
     )
     .eq("id", id)
     .single();
@@ -114,6 +114,9 @@ export async function GET(
       notes: invoice.notes,
       created_at: invoice.created_at,
       stripe_payment_link_url: invoice.stripe_payment_link_url,
+      discount_amount: invoice.discount_amount,
+      discount_type: invoice.discount_type as "flat" | "percent" | null,
+      discount_label: invoice.discount_label,
     },
     business: {
       name:

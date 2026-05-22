@@ -47,6 +47,9 @@ type Invoice = {
   paid_at: string | null;
   stripe_payment_link_url: string | null;
   reminder_log: { kind: string; sent_at: string }[] | null;
+  discount_amount: number | null;
+  discount_type: "flat" | "percent" | null;
+  discount_label: string | null;
   client_id: string;
   project_id: string | null;
   clients: { id: string; name: string; email: string | null; company: string | null; avatar_color: string | null } | null;
@@ -65,7 +68,7 @@ export default function InvoiceDetailScreen() {
     const { data, error } = await supabase
       .from("invoices")
       .select(
-        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
+        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, discount_amount, discount_type, discount_label, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
       )
       .eq("id", id)
       .single();
@@ -384,6 +387,23 @@ export default function InvoiceDetailScreen() {
             label="Subtotal"
             value={`${symbol}${Number(invoice.subtotal).toFixed(2)}`}
           />
+          {Number(invoice.discount_amount ?? 0) > 0 && (
+            <SummaryRow
+              label={
+                invoice.discount_label ||
+                `Discount${
+                  invoice.discount_type === "percent"
+                    ? ` (${Number(invoice.discount_amount).toFixed(0)}%)`
+                    : ""
+                }`
+              }
+              value={`−${symbol}${(invoice.discount_type === "percent"
+                ? Number(invoice.subtotal) *
+                  (Number(invoice.discount_amount) / 100)
+                : Number(invoice.discount_amount)
+              ).toFixed(2)}`}
+            />
+          )}
           {Number(invoice.tax_amount) > 0 && (
             <SummaryRow
               label={`Tax (${Number(invoice.tax_rate)}%)`}
