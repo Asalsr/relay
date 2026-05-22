@@ -243,6 +243,60 @@ function InfoTab({
     else router.replace("/(app)/projects");
   }
 
+  async function handleSaveAsTemplate() {
+    // Prompt for a name. Web: window.prompt. Native: defaults to project title.
+    let name = project.title;
+    if (typeof window !== "undefined" && typeof window.prompt === "function") {
+      const r = window.prompt(
+        "Save this project as a reusable template. Pick a name:",
+        project.title,
+      );
+      if (r === null) return; // user cancelled
+      name = (r ?? "").trim() || project.title;
+    }
+
+    // Snapshot the project's open tasks (titles only) as the template's default tasks.
+    const { data: openTasks } = await supabase
+      .from("tasks")
+      .select("title")
+      .eq("project_id", project.id)
+      .eq("done", false)
+      .order("sort_order", { ascending: true });
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      Alert.alert("Not signed in", "Please sign in again.");
+      return;
+    }
+
+    const { error } = await supabase.from("project_templates").insert({
+      user_id: user.id,
+      name,
+      description: project.description,
+      default_budget: project.budget,
+      default_currency: project.currency,
+      default_billing_type: (project.billing_type as any) ?? "fixed",
+      default_hourly_rate: project.hourly_rate,
+      default_tasks: (openTasks ?? []).map((t) => ({ title: t.title })),
+    });
+    if (error) {
+      Alert.alert("Could not save template", error.message);
+      return;
+    }
+    if (typeof window !== "undefined" && typeof window.alert === "function") {
+      window.alert(
+        `Saved "${name}" as a template. You'll see it as an option when you create your next project.`,
+      );
+    } else {
+      Alert.alert(
+        "Template saved",
+        `"${name}" is now an option on the new-project screen.`,
+      );
+    }
+  }
+
   return (
     <ScrollView className="flex-1">
       {project.description && (
@@ -320,6 +374,15 @@ function InfoTab({
           </TouchableOpacity>
         ))}
       </View>
+
+      <TouchableOpacity
+        onPress={handleSaveAsTemplate}
+        className="mx-4 mb-3 rounded-2xl bg-white border border-gray-200 py-4 flex-row items-center justify-center"
+      >
+        <Text className="text-base text-gray-900 font-medium">
+          Save as template
+        </Text>
+      </TouchableOpacity>
 
       <TouchableOpacity
         onPress={handleDelete}

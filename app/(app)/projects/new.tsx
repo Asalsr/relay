@@ -18,6 +18,16 @@ import { supabase } from "../../../lib/supabase";
 import DateField from "../../../components/DateField";
 
 type Client = { id: string; name: string; company: string | null };
+type Template = {
+  id: string;
+  name: string;
+  description: string | null;
+  default_budget: number | null;
+  default_currency: string | null;
+  default_billing_type: "fixed" | "hourly" | "retainer" | null;
+  default_hourly_rate: number | null;
+  default_tasks: { title: string }[] | null;
+};
 
 const CURRENCIES = ["EUR", "USD", "GBP", "SEK"];
 
@@ -40,21 +50,45 @@ export default function NewProjectScreen() {
     "fixed",
   );
   const [hourlyRate, setHourlyRate] = useState("");
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [loadingClients, setLoadingClients] = useState(true);
   const [saving, setSaving] = useState(false);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
 
   useEffect(() => {
-    supabase
-      .from("clients")
-      .select("id, name, company")
-      .order("name", { ascending: true })
-      .then(({ data, error }) => {
-        if (error) console.error("[NewProject] clients load failed", error);
-        setClients((data as Client[]) ?? []);
-        setLoadingClients(false);
-      });
+    Promise.all([
+      supabase
+        .from("clients")
+        .select("id, name, company")
+        .order("name", { ascending: true }),
+      supabase
+        .from("project_templates")
+        .select(
+          "id, name, description, default_budget, default_currency, default_billing_type, default_hourly_rate, default_tasks",
+        )
+        .order("name", { ascending: true }),
+    ]).then(([c, t]) => {
+      if (c.error) console.error("[NewProject] clients load failed", c.error);
+      setClients((c.data as Client[]) ?? []);
+      setTemplates((t.data as Template[]) ?? []);
+      setLoadingClients(false);
+    });
   }, []);
+
+  function applyTemplate(tpl: Template | null) {
+    setTemplateId(tpl?.id ?? null);
+    if (!tpl) return;
+    setDescription(tpl.description ?? "");
+    setBudget(tpl.default_budget ? String(tpl.default_budget) : "");
+    setCurrency(tpl.default_currency ?? "EUR");
+    setBillingType(tpl.default_billing_type ?? "fixed");
+    setHourlyRate(
+      tpl.default_hourly_rate ? String(tpl.default_hourly_rate) : "",
+    );
+    if (!title.trim()) setTitle(tpl.name);
+  }
 
   const selectedClient = clients.find((c) => c.id === clientId) ?? null;
 
@@ -105,6 +139,38 @@ export default function NewProjectScreen() {
       Alert.alert("Could not save", error.message);
       return;
     }
+
+    // If a template was applied, seed its default tasks on the new project.
+    if (data?.id && templateId) {
+      const tpl = templates.find((t) => t.id === templateId);
+      const defaults = Array.isArray(tpl?.default_tasks)
+        ? tpl!.default_tasks
+        : [];
+      if (defaults.length > 0) {
+        const rows = defaults
+          .filter((t) => t && t.title?.trim())
+          .map((t, i) => ({
+            user_id: user.id,
+            project_id: data.id,
+            title: t.title.trim(),
+            sort_order: i,
+          }));
+        if (rows.length > 0) {
+          supabase
+            .from("tasks")
+            .insert(rows)
+            .then(({ error: taskErr }) => {
+              if (taskErr) {
+                console.warn(
+                  "[new-project] task seed failed",
+                  taskErr.message,
+                );
+              }
+            });
+        }
+      }
+    }
+
     if (data?.id) {
       router.replace(`/(app)/projects/${data.id}`);
     } else if (router.canGoBack()) {
@@ -121,6 +187,23 @@ export default function NewProjectScreen() {
         contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
       >
+        {templates.length > 0 && (
+          <Field label="From template (optional)">
+            <TouchableOpacity
+              onPress={() => setTemplatePickerOpen(true)}
+              className="bg-white rounded-xl px-4 py-3 border border-gray-100 flex-row items-center justify-between"
+            >
+              <Text
+                className={`text-base ${templateId ? "text-gray-900" : "text-gray-400"}`}
+              >
+                {templates.find((t) => t.id === templateId)?.name ??
+                  "Pick a template"}
+              </Text>
+              <ChevronDown size={18} color="#9B9B97" />
+            </TouchableOpacity>
+          </Field>
+        )}
+
         <Field label="Title" required>
           <TextInput
             className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
@@ -284,6 +367,62 @@ export default function NewProjectScreen() {
           setClientPickerOpen(false);
         }}
       />
+
+      <Modal
+        visible={templatePickerOpen}
+        animationType="slide"
+        onRequestClose={() => setTemplatePickerOpen(false)}
+      >
+        <View className="flex-1 bg-surface">
+          <View className="px-4 py-3 flex-row items-center border-b border-gray-100 bg-white">
+            <Text className="text-lg font-semibold text-gray-900 flex-1">
+              Pick a template
+            </Text>
+            <TouchableOpacity
+              onPress={() => setTemplatePickerOpen(false)}
+              className="p-1"
+            >
+              <Text className="text-base text-gray-600">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+          <FlatList
+            data={templates}
+            keyExtractor={(t) => t.id}
+            ListHeaderComponent={
+              <TouchableOpacity
+                onPress={() => {
+                  applyTemplate(null);
+                  setTemplatePickerOpen(false);
+                }}
+                className="px-4 py-3 bg-white border-b border-gray-100"
+              >
+                <Text className="text-base text-gray-500">(No template)</Text>
+              </TouchableOpacity>
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                onPress={() => {
+                  applyTemplate(item);
+                  setTemplatePickerOpen(false);
+                }}
+                className="px-4 py-3 flex-row items-center bg-white border-b border-gray-100"
+              >
+                <View className="flex-1">
+                  <Text className="text-base text-gray-900">{item.name}</Text>
+                  <Text className="text-xs text-gray-500 mt-0.5">
+                    {item.default_billing_type ?? "fixed"} ·{" "}
+                    {item.default_currency ?? "EUR"}
+                    {item.default_tasks && item.default_tasks.length > 0
+                      ? ` · ${item.default_tasks.length} tasks`
+                      : ""}
+                  </Text>
+                </View>
+                {templateId === item.id && <Check size={18} color="#1D9E75" />}
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
