@@ -105,8 +105,7 @@ export default function RecurringIndex() {
           <View className="bg-white rounded-2xl p-8 items-center mt-2">
             <Repeat size={28} color="#9B9B97" />
             <Text className="text-sm text-gray-500 mt-3 text-center">
-              No recurring invoices yet.{"\n"}Tap the + button to set up a
-              retainer.
+              {"No recurring invoices yet.\nTap the + button to set up a retainer."}
             </Text>
           </View>
         }

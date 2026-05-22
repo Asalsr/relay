@@ -156,8 +156,7 @@ export default function TasksList({ projectId }: { projectId: string }) {
       {tasks.length === 0 ? (
         <View className="bg-white rounded-2xl py-8 items-center">
           <Text className="text-sm text-gray-400 text-center">
-            No tasks yet.{"\n"}Add anything you need to remember about this
-            project.
+            {"No tasks yet.\nAdd anything you need to remember about this project."}
           </Text>
         </View>
       ) : (

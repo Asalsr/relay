@@ -122,7 +122,7 @@ export default function FilesList({
       ) : files.length === 0 ? (
         <View className="flex-1 items-center justify-center px-8">
           <Text className="text-base text-gray-500 text-center">
-            No files yet.{"\n"}Tap the + button to upload one.
+            {"No files yet.\nTap the + button to upload one."}
           </Text>
         </View>
       ) : (

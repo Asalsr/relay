@@ -314,8 +314,7 @@ export default function TimeTracker({ project }: { project: Project }) {
       {entries.length === 0 ? (
         <View className="bg-white rounded-2xl p-8 items-center">
           <Text className="text-sm text-gray-400 text-center">
-            No time logged yet.{"\n"}
-            Start the timer or tap "Add manual" to log time.
+            {"No time logged yet.\nStart the timer or tap \"Add manual\" to log time."}
           </Text>
         </View>
       ) : (

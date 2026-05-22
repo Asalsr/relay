@@ -146,7 +146,7 @@ export default function MessagesThread({ projectId }: { projectId: string }) {
       ) : messages.length === 0 ? (
         <View className="flex-1 items-center justify-center px-8">
           <Text className="text-base text-gray-500 text-center">
-            No messages yet.{"\n"}Send one to start the conversation.
+            {"No messages yet.\nSend one to start the conversation."}
           </Text>
         </View>
       ) : (

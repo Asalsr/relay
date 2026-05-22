@@ -312,7 +312,7 @@ export default function DashboardScreen() {
         ) : (
           <View className="bg-white rounded-2xl p-6 items-center">
             <Text className="text-sm text-gray-400 text-center">
-              No activity yet.{"\n"}Create a client to get started.
+              {"No activity yet.\nCreate a client to get started."}
             </Text>
           </View>
         )}

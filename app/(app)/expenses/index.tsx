@@ -121,8 +121,7 @@ export default function ExpensesIndex() {
           <View className="bg-white rounded-2xl p-8 items-center mt-2">
             <Receipt size={28} color="#9B9B97" />
             <Text className="text-sm text-gray-500 mt-3 text-center">
-              No expenses yet.{"\n"}Tap the + button to log your first
-              business expense.
+              {"No expenses yet.\nTap the + button to log your first business expense."}
             </Text>
           </View>
         }

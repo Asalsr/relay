@@ -89,7 +89,7 @@ export default function UpdateFeed({ projectId }: { projectId: string }) {
     return (
       <View className="flex-1 items-center justify-center px-8">
         <Text className="text-base text-gray-500 text-center">
-          No updates yet.{"\n"}Tap the pencil to post your first one.
+          {"No updates yet.\nTap the pencil to post your first one."}
         </Text>
       </View>
     );
