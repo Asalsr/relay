@@ -9,13 +9,33 @@ export async function GET(request: Request) {
 
   const { data: client, error: clientErr } = await supabaseAdmin
     .from("clients")
-    .select("id, name, company, email, avatar_color, language")
+    .select("id, name, company, email, avatar_color, language, user_id")
     .eq("portal_token", token)
     .single();
 
   if (clientErr || !client) {
     return Response.json({ error: "Invalid portal link" }, { status: 404 });
   }
+
+  // Branding for the portal header. White-label removes the "Powered by Relay"
+  // footer for paid tiers (starter / pro / studio). Free stays on free.
+  const { data: owner } = await supabaseAdmin
+    .from("users")
+    .select(
+      "business_name, full_name, business_logo_url, brand_color, plan",
+    )
+    .eq("id", client.user_id)
+    .single();
+
+  const branding = {
+    business_name:
+      owner?.business_name ||
+      owner?.full_name ||
+      null,
+    logo_url: owner?.business_logo_url ?? null,
+    brand_color: owner?.brand_color ?? null,
+    white_label: ["starter", "pro"].includes(owner?.plan ?? "free"),
+  };
 
   const [projectsRes, invoicesRes, estimatesRes] = await Promise.all([
     supabaseAdmin
@@ -116,6 +136,7 @@ export async function GET(request: Request) {
 
   return Response.json({
     client,
+    branding,
     standaloneEstimates,
     projects: projects.map((p) => ({
       ...p,

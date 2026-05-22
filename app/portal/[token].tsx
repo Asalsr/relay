@@ -92,6 +92,12 @@ type PortalData = {
     avatar_color: string | null;
     language: string | null;
   };
+  branding: {
+    business_name: string | null;
+    logo_url: string | null;
+    brand_color: string | null;
+    white_label: boolean;
+  };
   projects: PortalProject[];
   standaloneEstimates: PortalEstimate[];
 };
@@ -158,11 +164,16 @@ export default function PortalScreen() {
     );
   }
 
-  const color = data.client.avatar_color || "#1D9E75";
+  // Brand color override (Studio tier) wins over client.avatar_color
+  const color =
+    data.branding?.brand_color || data.client.avatar_color || "#1D9E75";
   const lang = data.client.language || "en";
   const labels = portalLabels(lang);
   const writingDir = isRTL(lang) ? "rtl" : "ltr";
   const locale = portalLocale(lang);
+  const businessLogo = data.branding?.logo_url;
+  const businessName = data.branding?.business_name;
+  const whiteLabel = data.branding?.white_label ?? false;
 
   return (
     <KeyboardAvoidingView
@@ -182,6 +193,20 @@ export default function PortalScreen() {
           className="px-5 pt-10 pb-6"
           style={{ backgroundColor: `${color}11` }}
         >
+          {businessLogo ? (
+            <View className="mb-4 flex-row items-center">
+              <Image
+                source={{ uri: businessLogo }}
+                style={{ width: 48, height: 48, borderRadius: 8 }}
+                resizeMode="contain"
+              />
+              {businessName && (
+                <Text className="ml-3 text-base font-semibold text-gray-900">
+                  {businessName}
+                </Text>
+              )}
+            </View>
+          ) : null}
           <View
             className="w-14 h-14 rounded-full items-center justify-center mb-3"
             style={{ backgroundColor: color }}
@@ -242,9 +267,11 @@ export default function PortalScreen() {
           ))
         )}
 
-        <Text className="text-xs text-gray-400 text-center mt-8 px-5">
-          {labels.poweredBy}
-        </Text>
+        {!whiteLabel && (
+          <Text className="text-xs text-gray-400 text-center mt-8 px-5">
+            {labels.poweredBy}
+          </Text>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );

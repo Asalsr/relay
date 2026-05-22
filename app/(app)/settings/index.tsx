@@ -60,7 +60,19 @@ type Business = {
   taxId: string;
   logoUrl: string | null;
   logoPath: string | null;
+  brandColor: string | null;
 };
+
+const BRAND_COLOR_PRESETS = [
+  null,
+  "#1D9E75",
+  "#3B82F6",
+  "#F59E0B",
+  "#EF4444",
+  "#8B5CF6",
+  "#EC4899",
+  "#1A1A1A",
+];
 
 export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
@@ -101,7 +113,7 @@ export default function SettingsScreen() {
     const { data } = await supabase
       .from("users")
       .select(
-        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path, stripe_tax_enabled",
+        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path, brand_color, stripe_tax_enabled",
       )
       .eq("id", user.id)
       .single();
@@ -119,6 +131,7 @@ export default function SettingsScreen() {
       taxId: data?.business_tax_id ?? "",
       logoUrl: data?.business_logo_url ?? null,
       logoPath: data?.business_logo_path ?? null,
+      brandColor: data?.brand_color ?? null,
     };
     setBusiness(b);
     setBusinessNameDraft(b.name);
@@ -251,6 +264,23 @@ export default function SettingsScreen() {
     if (field === "business_address") nextBusiness.address = next;
     if (field === "business_tax_id") nextBusiness.taxId = next;
     setBusiness(nextBusiness);
+  }
+
+  async function setBrandColor(next: string | null) {
+    if (!business) return;
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    const { error } = await supabase
+      .from("users")
+      .update({ brand_color: next })
+      .eq("id", user.id);
+    if (error) {
+      crossAlert(t("common.error"), error.message);
+      return;
+    }
+    setBusiness({ ...business, brandColor: next });
   }
 
   async function handlePickLogo() {
@@ -720,6 +750,40 @@ export default function SettingsScreen() {
               {savingBusiness && (
                 <ActivityIndicator color="#1D9E75" style={{ marginLeft: 8 }} />
               )}
+            </View>
+
+            {/* Brand color */}
+            <View className="h-px bg-gray-100 my-4" />
+            <Text className="text-xs text-gray-400 mb-1">
+              Portal accent color
+            </Text>
+            <Text className="text-xs text-gray-500 mb-2">
+              Overrides the client's avatar color on their portal header.
+              Leave on Default to use the per-client color.
+            </Text>
+            <View className="flex-row flex-wrap gap-2 mt-1">
+              {BRAND_COLOR_PRESETS.map((c, i) => {
+                const selected = (business.brandColor ?? null) === c;
+                return (
+                  <TouchableOpacity
+                    key={c ?? "default"}
+                    onPress={() => setBrandColor(c)}
+                    className={`w-10 h-10 rounded-lg items-center justify-center ${
+                      selected ? "border-2 border-gray-900" : ""
+                    }`}
+                    style={{
+                      backgroundColor: c ?? "#F7F6F2",
+                    }}
+                  >
+                    {c === null && (
+                      <Text className="text-xs text-gray-500">Auto</Text>
+                    )}
+                    {selected && c !== null && (
+                      <Check size={16} color="white" />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </>
         )}
