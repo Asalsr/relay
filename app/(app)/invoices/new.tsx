@@ -72,6 +72,8 @@ export default function NewInvoiceScreen() {
   const [discountLabel, setDiscountLabel] = useState("");
   const [lateFeeAmount, setLateFeeAmount] = useState("");
   const [lateFeeType, setLateFeeType] = useState<"flat" | "percent">("flat");
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositType, setDepositType] = useState<"flat" | "percent">("percent");
 
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -86,7 +88,7 @@ export default function NewInvoiceScreen() {
         ? supabase
             .from("invoices")
             .select(
-              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status, discount_amount, discount_type, discount_label, late_fee_amount, late_fee_type",
+              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status, discount_amount, discount_type, discount_label, late_fee_amount, late_fee_type, deposit_amount, deposit_type",
             )
             .eq("id", editingId!)
             .single()
@@ -125,6 +127,12 @@ export default function NewInvoiceScreen() {
             : "",
         );
         setLateFeeType((inv.late_fee_type as "flat" | "percent") ?? "flat");
+        setDepositAmount(
+          inv.deposit_amount && Number(inv.deposit_amount) > 0
+            ? String(inv.deposit_amount)
+            : "",
+        );
+        setDepositType((inv.deposit_type as "flat" | "percent") ?? "percent");
         const items = Array.isArray(inv.line_items) ? inv.line_items : [];
         if (items.length) {
           setLineItems(
@@ -261,6 +269,8 @@ export default function NewInvoiceScreen() {
       discount_label: discountLabel.trim() || null,
       late_fee_amount: parseFloat(lateFeeAmount) || 0,
       late_fee_type: lateFeeType,
+      deposit_amount: parseFloat(depositAmount) || 0,
+      deposit_type: depositType,
       updated_at: new Date().toISOString(),
     };
 
@@ -478,6 +488,37 @@ export default function NewInvoiceScreen() {
             value={`${symbol}${total.toFixed(2)}`}
             bold
           />
+
+          <View className="h-px bg-gray-100 my-3" />
+          <Text className="text-xs text-gray-500 mb-2">
+            Optional: require a deposit before the work starts. We'll generate
+            a deposit-only payment link first, then a balance link after the
+            deposit clears.
+          </Text>
+          <View className="flex-row items-center justify-between">
+            <Text className="text-sm text-gray-600">Deposit</Text>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                className="bg-surface rounded-lg px-3 py-1.5 text-base text-gray-900 border border-gray-100 w-20 text-right"
+                placeholder="0"
+                keyboardType="decimal-pad"
+                value={depositAmount}
+                onChangeText={(v) =>
+                  setDepositAmount(v.replace(/[^0-9.]/g, ""))
+                }
+              />
+              <TouchableOpacity
+                onPress={() =>
+                  setDepositType(depositType === "flat" ? "percent" : "flat")
+                }
+                className="bg-surface rounded-lg px-3 py-1.5 border border-gray-100"
+              >
+                <Text className="text-sm text-gray-900 font-medium">
+                  {depositType === "flat" ? symbol : "%"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
 
           <View className="h-px bg-gray-100 my-3" />
           <Text className="text-xs text-gray-500 mb-2">

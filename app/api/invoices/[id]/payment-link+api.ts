@@ -46,7 +46,12 @@ export async function POST(
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
-      "id, user_id, client_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, discount_amount, discount_type, discount_label, users(stripe_account_id, stripe_charges_enabled, stripe_tax_enabled)",
+      `id, user_id, client_id, invoice_number, line_items, subtotal, tax_amount,
+       total, currency, status, stripe_payment_link_url, stripe_payment_link_id,
+       discount_amount, discount_type, discount_label,
+       deposit_amount, deposit_type, deposit_link_url, deposit_link_id,
+       deposit_paid_at,
+       users(stripe_account_id, stripe_charges_enabled, stripe_tax_enabled)`,
     )
     .eq("id", id)
     .single();
@@ -61,9 +66,7 @@ export async function POST(
     );
   }
 
-  // Connected account check — every payment must land in the freelancer's
-  // own Stripe account, not the platform's. If they haven't connected yet,
-  // refuse the request and tell them to do so via Settings.
+  // Connected account check.
   const owner = (invoice as any).users as
     | {
         stripe_account_id: string | null;
@@ -94,16 +97,9 @@ export async function POST(
     );
   }
 
-  // If a link already exists, return it instead of creating a new one.
-  if (invoice.stripe_payment_link_url) {
-    return Response.json({
-      url: invoice.stripe_payment_link_url,
-      reused: true,
-    });
-  }
-
   const stripe = new Stripe(stripeSecret);
   const currency = (invoice.currency || "EUR").toLowerCase();
+  const stripeOpts = { stripeAccount };
   const lineItems = (invoice.line_items as LineItem[]) ?? [];
   if (lineItems.length === 0) {
     return Response.json(
@@ -112,130 +108,329 @@ export async function POST(
     );
   }
 
+  const total = Number(invoice.total ?? 0);
+  const depositAmount = computeDepositValue(invoice);
+
+  // Decide which phase we're in.
+  //   Phase A: deposit configured AND not yet paid AND no deposit link yet
+  //            → create deposit Payment Link for depositAmount
+  //   Phase B: deposit configured AND already paid AND no balance link yet
+  //            → create balance Payment Link for (total - depositAmount)
+  //   Phase C: no deposit AND no link yet
+  //            → create full Payment Link as before
+  //   Edge: existing link present → return it (reuse)
+  const needsDeposit =
+    depositAmount > 0 && !invoice.deposit_paid_at && !invoice.deposit_link_url;
+  const needsBalance =
+    depositAmount > 0 &&
+    !!invoice.deposit_paid_at &&
+    !invoice.stripe_payment_link_url;
+  const needsFull =
+    depositAmount === 0 && !invoice.stripe_payment_link_url;
+
+  // Reuse rules:
+  //   - Active deposit link before payment? Return it.
+  //   - Active balance/full link? Return it.
+  if (depositAmount > 0 && !invoice.deposit_paid_at && invoice.deposit_link_url) {
+    return Response.json({
+      url: invoice.deposit_link_url,
+      reused: true,
+      phase: "deposit",
+    });
+  }
+  if (invoice.stripe_payment_link_url) {
+    return Response.json({
+      url: invoice.stripe_payment_link_url,
+      reused: true,
+      phase:
+        depositAmount > 0 && invoice.deposit_paid_at ? "balance" : "full",
+    });
+  }
+
   try {
-    // All Stripe API calls below run *on behalf of* the freelancer's connected
-    // account by passing { stripeAccount }. The created Price + Payment Link
-    // live on their account, and any payment is charged into their balance —
-    // not the platform's.
-    const stripeOpts = { stripeAccount };
-
-    // When Stripe Tax is enabled, prices need tax_behavior so Stripe knows
-    // whether to add VAT/sales-tax on top of (exclusive) or extract it from
-    // (inclusive) the listed amount. Default to exclusive — most freelancers
-    // present "net" prices and add VAT at checkout.
-    const taxBehavior: "exclusive" | undefined = useStripeTax
-      ? "exclusive"
-      : undefined;
-
-    const stripeLines = await Promise.all(
-      lineItems.map(async (li) => {
-        const price = await stripe.prices.create(
-          {
-            currency,
-            unit_amount: Math.round(li.unit_price * 100),
-            ...(taxBehavior ? { tax_behavior: taxBehavior } : {}),
-            product_data: { name: li.description },
-          },
-          stripeOpts,
-        );
-        return { price: price.id, quantity: li.quantity };
-      }),
-    );
-
-    // Discount line: a negative-priced Stripe Price isn't allowed, so we
-    // model the discount as its own Stripe Coupon attached to the Payment
-    // Link instead. This keeps invoice line items intact for accounting.
-    let stripeDiscount: { coupon: string } | undefined;
-    const rawDiscount = Number(invoice.discount_amount ?? 0);
-    if (rawDiscount > 0) {
-      try {
-        const coupon = await stripe.coupons.create(
-          invoice.discount_type === "percent"
-            ? {
-                percent_off: Math.min(100, rawDiscount),
-                duration: "once",
-                name:
-                  invoice.discount_label ||
-                  `Discount ${rawDiscount}%`,
-              }
-            : {
-                amount_off: Math.round(rawDiscount * 100),
-                currency,
-                duration: "once",
-                name: invoice.discount_label || "Discount",
-              },
-          stripeOpts,
-        );
-        stripeDiscount = { coupon: coupon.id };
-      } catch (e) {
-        console.warn("[payment-link] coupon create failed", e);
-      }
-    }
-
-    // Skip our manually-computed tax line when Stripe Tax is on — Stripe will
-    // compute and add the tax line itself at checkout based on the customer's
-    // billing address.
-    if (
-      !useStripeTax &&
-      invoice.tax_amount &&
-      Number(invoice.tax_amount) > 0
-    ) {
-      const taxPrice = await stripe.prices.create(
-        {
-          currency,
-          unit_amount: Math.round(Number(invoice.tax_amount) * 100),
-          product_data: { name: "Tax" },
-        },
+    if (needsDeposit) {
+      const url = await createDepositLink({
+        stripe,
         stripeOpts,
+        invoice,
+        currency,
+        depositAmount,
+      });
+      await supabaseAdmin
+        .from("invoices")
+        .update({
+          deposit_link_id: url.id,
+          deposit_link_url: url.url,
+          status: invoice.status === "draft" ? "sent" : invoice.status,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", invoice.id);
+
+      notifyClient(invoice.client_id, invoice.id).catch((e) =>
+        console.warn("[payment-link] notify failed", e),
       );
-      stripeLines.push({ price: taxPrice.id, quantity: 1 });
+      return Response.json({ url: url.url, reused: false, phase: "deposit" });
     }
 
-    const paymentLink = await stripe.paymentLinks.create(
+    if (needsBalance) {
+      const balanceAmount = Math.max(0, total - depositAmount);
+      if (balanceAmount <= 0) {
+        // Deposit equals total — treat the invoice as paid.
+        await supabaseAdmin
+          .from("invoices")
+          .update({
+            status: "paid",
+            paid_at:
+              invoice.deposit_paid_at ?? new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", invoice.id);
+        return Response.json({
+          ok: true,
+          paid: true,
+          message: "Deposit covered the full invoice.",
+        });
+      }
+      const url = await createBalanceLink({
+        stripe,
+        stripeOpts,
+        invoice,
+        currency,
+        balanceAmount,
+      });
+      await supabaseAdmin
+        .from("invoices")
+        .update({
+          stripe_payment_link_id: url.id,
+          stripe_payment_link_url: url.url,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", invoice.id);
+
+      notifyClient(invoice.client_id, invoice.id).catch((e) =>
+        console.warn("[payment-link] notify failed", e),
+      );
+      return Response.json({ url: url.url, reused: false, phase: "balance" });
+    }
+
+    if (needsFull) {
+      const url = await createFullLink({
+        stripe,
+        stripeOpts,
+        invoice,
+        currency,
+        lineItems,
+        useStripeTax,
+      });
+      await supabaseAdmin
+        .from("invoices")
+        .update({
+          stripe_payment_link_id: url.id,
+          stripe_payment_link_url: url.url,
+          status: invoice.status === "draft" ? "sent" : invoice.status,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", invoice.id);
+
+      notifyClient(invoice.client_id, invoice.id).catch((e) =>
+        console.warn("[payment-link] notify failed", e),
+      );
+      return Response.json({ url: url.url, reused: false, phase: "full" });
+    }
+
+    return Response.json(
       {
-        line_items: stripeLines,
-        ...(stripeDiscount ? { discounts: [stripeDiscount] } : {}),
-        ...(useStripeTax
-          ? {
-              automatic_tax: { enabled: true },
-              tax_id_collection: { enabled: true },
-            }
-          : {}),
-        metadata: {
-          invoice_id: invoice.id,
-          invoice_number: invoice.invoice_number ?? "",
-        },
+        error:
+          "Nothing to do — invoice already has the right link for its phase.",
       },
-      stripeOpts,
+      { status: 400 },
     );
-
-    const { error: updateErr } = await supabaseAdmin
-      .from("invoices")
-      .update({
-        stripe_payment_link_id: paymentLink.id,
-        stripe_payment_link_url: paymentLink.url,
-        status: invoice.status === "draft" ? "sent" : invoice.status,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", invoice.id);
-
-    if (updateErr) {
-      return Response.json(
-        { error: `Saved Stripe link but DB update failed: ${updateErr.message}` },
-        { status: 500 },
-      );
-    }
-
-    // Fire-and-forget: email the client that an invoice is waiting. Best-effort.
-    notifyClient(invoice.client_id, invoice.id).catch((e) =>
-      console.warn("[payment-link] notify failed", e),
-    );
-
-    return Response.json({ url: paymentLink.url, reused: false });
   } catch (e: any) {
     return Response.json(
       { error: e?.message ?? "Stripe error" },
       { status: 500 },
     );
   }
+}
+
+function computeDepositValue(invoice: any): number {
+  const raw = Number(invoice.deposit_amount ?? 0);
+  if (!raw || raw <= 0) return 0;
+  if (invoice.deposit_type === "percent") {
+    return round2(Number(invoice.total ?? 0) * (raw / 100));
+  }
+  return round2(Math.min(raw, Number(invoice.total ?? 0)));
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+async function createDepositLink({
+  stripe,
+  stripeOpts,
+  invoice,
+  currency,
+  depositAmount,
+}: {
+  stripe: Stripe;
+  stripeOpts: { stripeAccount: string };
+  invoice: any;
+  currency: string;
+  depositAmount: number;
+}): Promise<{ id: string; url: string }> {
+  const ref = invoice.invoice_number ?? "Invoice";
+  const price = await stripe.prices.create(
+    {
+      currency,
+      unit_amount: Math.round(depositAmount * 100),
+      product_data: { name: `Deposit — ${ref}` },
+    },
+    stripeOpts,
+  );
+  const link = await stripe.paymentLinks.create(
+    {
+      line_items: [{ price: price.id, quantity: 1 }],
+      metadata: {
+        invoice_id: invoice.id,
+        invoice_number: invoice.invoice_number ?? "",
+        phase: "deposit",
+      },
+    },
+    stripeOpts,
+  );
+  return { id: link.id, url: link.url };
+}
+
+async function createBalanceLink({
+  stripe,
+  stripeOpts,
+  invoice,
+  currency,
+  balanceAmount,
+}: {
+  stripe: Stripe;
+  stripeOpts: { stripeAccount: string };
+  invoice: any;
+  currency: string;
+  balanceAmount: number;
+}): Promise<{ id: string; url: string }> {
+  const ref = invoice.invoice_number ?? "Invoice";
+  const price = await stripe.prices.create(
+    {
+      currency,
+      unit_amount: Math.round(balanceAmount * 100),
+      product_data: { name: `Balance — ${ref}` },
+    },
+    stripeOpts,
+  );
+  const link = await stripe.paymentLinks.create(
+    {
+      line_items: [{ price: price.id, quantity: 1 }],
+      metadata: {
+        invoice_id: invoice.id,
+        invoice_number: invoice.invoice_number ?? "",
+        phase: "balance",
+      },
+    },
+    stripeOpts,
+  );
+  return { id: link.id, url: link.url };
+}
+
+async function createFullLink({
+  stripe,
+  stripeOpts,
+  invoice,
+  currency,
+  lineItems,
+  useStripeTax,
+}: {
+  stripe: Stripe;
+  stripeOpts: { stripeAccount: string };
+  invoice: any;
+  currency: string;
+  lineItems: LineItem[];
+  useStripeTax: boolean;
+}): Promise<{ id: string; url: string }> {
+  const taxBehavior: "exclusive" | undefined = useStripeTax
+    ? "exclusive"
+    : undefined;
+
+  const stripeLines = await Promise.all(
+    lineItems.map(async (li) => {
+      const price = await stripe.prices.create(
+        {
+          currency,
+          unit_amount: Math.round(li.unit_price * 100),
+          ...(taxBehavior ? { tax_behavior: taxBehavior } : {}),
+          product_data: { name: li.description },
+        },
+        stripeOpts,
+      );
+      return { price: price.id, quantity: li.quantity };
+    }),
+  );
+
+  // Discount → Stripe Coupon attached to the link.
+  let stripeDiscount: { coupon: string } | undefined;
+  const rawDiscount = Number(invoice.discount_amount ?? 0);
+  if (rawDiscount > 0) {
+    try {
+      const coupon = await stripe.coupons.create(
+        invoice.discount_type === "percent"
+          ? {
+              percent_off: Math.min(100, rawDiscount),
+              duration: "once",
+              name: invoice.discount_label || `Discount ${rawDiscount}%`,
+            }
+          : {
+              amount_off: Math.round(rawDiscount * 100),
+              currency,
+              duration: "once",
+              name: invoice.discount_label || "Discount",
+            },
+        stripeOpts,
+      );
+      stripeDiscount = { coupon: coupon.id };
+    } catch (e) {
+      console.warn("[payment-link] coupon create failed", e);
+    }
+  }
+
+  if (
+    !useStripeTax &&
+    invoice.tax_amount &&
+    Number(invoice.tax_amount) > 0
+  ) {
+    const taxPrice = await stripe.prices.create(
+      {
+        currency,
+        unit_amount: Math.round(Number(invoice.tax_amount) * 100),
+        product_data: { name: "Tax" },
+      },
+      stripeOpts,
+    );
+    stripeLines.push({ price: taxPrice.id, quantity: 1 });
+  }
+
+  const link = await stripe.paymentLinks.create(
+    {
+      line_items: stripeLines,
+      ...(stripeDiscount ? { discounts: [stripeDiscount] } : {}),
+      ...(useStripeTax
+        ? {
+            automatic_tax: { enabled: true },
+            tax_id_collection: { enabled: true },
+          }
+        : {}),
+      metadata: {
+        invoice_id: invoice.id,
+        invoice_number: invoice.invoice_number ?? "",
+        phase: "full",
+      },
+    },
+    stripeOpts,
+  );
+  return { id: link.id, url: link.url };
 }

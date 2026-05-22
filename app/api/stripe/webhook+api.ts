@@ -133,6 +133,23 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
       ? session.payment_intent
       : session.payment_intent?.id ?? null;
 
+  // Deposit phase? Match by deposit_link_id and only mark the deposit paid.
+  const depositMatch = await supabaseAdmin
+    .from("invoices")
+    .select(
+      "id, status, deposit_paid_at, deposit_amount, deposit_type, total, currency, user_id, invoice_number, client_id, clients(name), users(email, full_name, business_name, expo_push_token)",
+    )
+    .eq("deposit_link_id", paymentLinkId)
+    .maybeSingle();
+  if (depositMatch.data && !depositMatch.error) {
+    await handleDepositCompleted(
+      depositMatch.data as any,
+      paymentIntentId,
+      session,
+    );
+    return;
+  }
+
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
@@ -211,6 +228,97 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   notifyClientReceipt(invoice.client_id, invoice.id).catch((e) =>
     console.warn("[stripe-webhook] client receipt failed", e),
   );
+}
+
+async function handleDepositCompleted(
+  invoice: any,
+  paymentIntentId: string | null,
+  session: Stripe.Checkout.Session,
+): Promise<void> {
+  if (invoice.deposit_paid_at) return; // already processed
+
+  const paidAt =
+    typeof session.created === "number"
+      ? new Date(session.created * 1000).toISOString()
+      : new Date().toISOString();
+
+  await supabaseAdmin
+    .from("invoices")
+    .update({
+      deposit_paid_at: paidAt,
+      deposit_payment_intent_id: paymentIntentId,
+      // Clear deposit link so the freelancer can create the balance link.
+      deposit_link_id: null,
+      deposit_link_url: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", invoice.id);
+
+  // Compute deposit value for the notification email.
+  const depositVal =
+    invoice.deposit_type === "percent"
+      ? round2(Number(invoice.total) * (Number(invoice.deposit_amount) / 100))
+      : Number(invoice.deposit_amount);
+  const balanceVal = round2(Math.max(0, Number(invoice.total) - depositVal));
+
+  const symbol = currencySymbol(invoice.currency);
+  const amountStr = `${symbol}${depositVal.toFixed(2)}`;
+  const balanceStr = `${symbol}${balanceVal.toFixed(2)}`;
+  const clientName = (invoice as any)?.clients?.name ?? "A client";
+  const ref = invoice.invoice_number ?? "invoice";
+
+  const owner = (invoice as any)?.users as
+    | {
+        email: string | null;
+        expo_push_token: string | null;
+        full_name: string | null;
+        business_name: string | null;
+      }
+    | null;
+
+  if (owner?.expo_push_token) {
+    await sendExpoPush({
+      to: owner.expo_push_token,
+      title: `Deposit received: ${amountStr}`,
+      body: `${clientName} paid the deposit on ${ref}. Tap "Create balance link" to invoice the remaining ${balanceStr}.`,
+      data: { kind: "deposit_paid", invoiceId: invoice.id },
+    });
+  }
+
+  if (owner?.email) {
+    const appUrl =
+      process.env.EXPO_PUBLIC_APP_URL ||
+      process.env.APP_URL ||
+      "https://relay.app";
+    const invoiceUrl = `${appUrl.replace(/\/$/, "")}/invoices/${invoice.id}`;
+    const subject = `Deposit received: ${amountStr}`;
+    const html = emailLayout({
+      preview: subject,
+      body: `
+        <h2 style="margin:0 0 8px;font-size:22px;color:#1D9E75;">💰 Deposit in</h2>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:#1A1A1A;">
+          ${escapeHtml(clientName)} just paid the ${escapeHtml(amountStr)} deposit on <strong>${escapeHtml(ref)}</strong>.
+          The remaining ${escapeHtml(balanceStr)} is ready to invoice — tap "Create balance link" to send the balance payment link.
+        </p>
+      `,
+      cta: { label: "Open invoice", url: invoiceUrl },
+    });
+    sendEmail({
+      to: owner.email,
+      subject,
+      html,
+      text: `${clientName} paid the ${amountStr} deposit on ${ref}. Balance due: ${balanceStr}. ${invoiceUrl}`,
+      userId: invoice.user_id,
+      template: "freelancer_deposit_paid",
+      relatedId: invoice.id,
+    }).catch((e) =>
+      console.warn("[stripe-webhook] deposit email failed", e),
+    );
+  }
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 async function notifyFreelancerOfPayment(args: {

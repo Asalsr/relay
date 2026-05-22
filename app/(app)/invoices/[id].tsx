@@ -53,6 +53,10 @@ type Invoice = {
   late_fee_amount: number | null;
   late_fee_type: "flat" | "percent" | null;
   late_fee_applied_at: string | null;
+  deposit_amount: number | null;
+  deposit_type: "flat" | "percent" | null;
+  deposit_link_url: string | null;
+  deposit_paid_at: string | null;
   client_id: string;
   project_id: string | null;
   clients: { id: string; name: string; email: string | null; company: string | null; avatar_color: string | null } | null;
@@ -71,7 +75,7 @@ export default function InvoiceDetailScreen() {
     const { data, error } = await supabase
       .from("invoices")
       .select(
-        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, discount_amount, discount_type, discount_label, late_fee_amount, late_fee_type, late_fee_applied_at, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
+        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, discount_amount, discount_type, discount_label, late_fee_amount, late_fee_type, late_fee_applied_at, deposit_amount, deposit_type, deposit_link_url, deposit_paid_at, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
       )
       .eq("id", id)
       .single();
@@ -182,12 +186,17 @@ export default function InvoiceDetailScreen() {
   }
 
   async function handleCopyLink() {
-    if (!invoice?.stripe_payment_link_url) return;
-    const ok = await copyToClipboard(invoice.stripe_payment_link_url);
+    if (!invoice) return;
+    const activeUrl =
+      invoice.deposit_link_url && !invoice.deposit_paid_at
+        ? invoice.deposit_link_url
+        : invoice.stripe_payment_link_url;
+    if (!activeUrl) return;
+    const ok = await copyToClipboard(activeUrl);
     if (ok) {
       Alert.alert("Copied", "Payment link copied to clipboard.");
     } else {
-      Alert.alert("Payment link", invoice.stripe_payment_link_url);
+      Alert.alert("Payment link", activeUrl);
     }
   }
 
@@ -464,15 +473,26 @@ export default function InvoiceDetailScreen() {
           </>
         )}
 
-        {invoice.stripe_payment_link_url ? (
+        {(() => {
+          const activeUrl =
+            invoice.deposit_link_url && !invoice.deposit_paid_at
+              ? invoice.deposit_link_url
+              : invoice.stripe_payment_link_url;
+          if (!activeUrl) return null;
+          const isDepositPhase = Boolean(
+            invoice.deposit_link_url && !invoice.deposit_paid_at,
+          );
+          return (
           <>
-            <SectionTitle>Payment link</SectionTitle>
+            <SectionTitle>
+              {isDepositPhase ? "Deposit payment link" : "Payment link"}
+            </SectionTitle>
             <View className="mx-4 bg-white rounded-2xl px-4 py-3 mb-6">
               <Text
                 className="text-sm text-primary mb-3"
                 numberOfLines={1}
               >
-                {invoice.stripe_payment_link_url}
+                {activeUrl}
               </Text>
               <View className="flex-row gap-2">
                 <TouchableOpacity
@@ -485,7 +505,7 @@ export default function InvoiceDetailScreen() {
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={() => Linking.openURL(invoice.stripe_payment_link_url!)}
+                  onPress={() => Linking.openURL(activeUrl)}
                   className="flex-1 border border-primary rounded-xl py-2.5 flex-row items-center justify-center"
                 >
                   <ExternalLink size={14} color="#1D9E75" />
@@ -496,7 +516,49 @@ export default function InvoiceDetailScreen() {
               </View>
             </View>
           </>
-        ) : null}
+          );
+        })()}
+
+        {Number(invoice.deposit_amount ?? 0) > 0 && (
+          <View className="mx-4 mb-3 bg-white rounded-2xl overflow-hidden">
+            <View className="px-4 py-3">
+              <Text className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">
+                Deposit
+              </Text>
+              {invoice.deposit_paid_at ? (
+                <>
+                  <View className="flex-row items-center">
+                    <CheckCircle2 size={16} color="#1D9E75" />
+                    <Text className="ml-2 text-sm text-gray-900">
+                      Deposit paid {formatRelativeReminder({ kind: "deposit", sent_at: invoice.deposit_paid_at })}
+                    </Text>
+                  </View>
+                  <Text className="text-xs text-gray-500 mt-1">
+                    Balance {symbol}
+                    {balanceFromDeposit(invoice).toFixed(2)} still due.
+                  </Text>
+                </>
+              ) : invoice.deposit_link_url ? (
+                <>
+                  <Text className="text-sm text-gray-700">
+                    Deposit {symbol}
+                    {depositValue(invoice).toFixed(2)} · awaiting payment
+                  </Text>
+                  <Text className="text-xs text-gray-500 mt-1">
+                    Share the link below — the balance link will be created
+                    automatically after the deposit clears.
+                  </Text>
+                </>
+              ) : (
+                <Text className="text-sm text-gray-700">
+                  Deposit {symbol}
+                  {depositValue(invoice).toFixed(2)} configured · send the
+                  invoice to generate the deposit payment link.
+                </Text>
+              )}
+            </View>
+          </View>
+        )}
 
         {(invoice.status === "sent" || invoice.status === "overdue") && (
           <View className="mx-4 mb-3 bg-white rounded-2xl overflow-hidden">
@@ -628,6 +690,29 @@ export default function InvoiceDetailScreen() {
             </TouchableOpacity>
           )}
 
+        {invoice.deposit_paid_at &&
+          !invoice.stripe_payment_link_url &&
+          invoice.status !== "paid" && (
+            <TouchableOpacity
+              onPress={handleSend}
+              disabled={sending}
+              className={`mx-4 mb-3 rounded-2xl py-4 flex-row items-center justify-center ${
+                sending ? "bg-primary/60" : "bg-primary"
+              }`}
+            >
+              {sending ? (
+                <ActivityIndicator color="white" />
+              ) : (
+                <>
+                  <Send size={18} color="white" />
+                  <Text className="ml-2 text-base text-white font-semibold">
+                    Create balance payment link
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
+
         {(invoice.status === "sent" || invoice.status === "overdue") && (
           <TouchableOpacity
             onPress={handleMarkPaid}
@@ -681,6 +766,19 @@ function formatRelativeReminder(
   if (days === 1) return "yesterday";
   if (days < 7) return `${days} days ago`;
   return new Date(entry.sent_at).toLocaleDateString();
+}
+
+function depositValue(invoice: Invoice): number {
+  const raw = Number(invoice.deposit_amount ?? 0);
+  if (raw <= 0) return 0;
+  if (invoice.deposit_type === "percent") {
+    return Math.round(Number(invoice.total) * (raw / 100) * 100) / 100;
+  }
+  return Math.min(raw, Number(invoice.total));
+}
+
+function balanceFromDeposit(invoice: Invoice): number {
+  return Math.max(0, Number(invoice.total) - depositValue(invoice));
 }
 
 function Row({
