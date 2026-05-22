@@ -51,6 +51,15 @@ type PortalInvoice = {
   due_date: string | null;
   stripe_payment_link_url: string | null;
 };
+type PortalEstimate = {
+  id: string;
+  project_id: string | null;
+  estimate_number: string | null;
+  total: number;
+  currency: string;
+  status: string;
+  valid_until: string | null;
+};
 type PortalMessage = {
   id: string;
   project_id: string;
@@ -71,6 +80,7 @@ type PortalProject = {
   updates: PortalUpdate[];
   files: PortalFile[];
   invoices: PortalInvoice[];
+  estimates: PortalEstimate[];
   messages: PortalMessage[];
 };
 type PortalData = {
@@ -83,6 +93,7 @@ type PortalData = {
     language: string | null;
   };
   projects: PortalProject[];
+  standaloneEstimates: PortalEstimate[];
 };
 
 export default function PortalScreen() {
@@ -186,6 +197,31 @@ export default function PortalScreen() {
             {labels.greetingSub}
           </Text>
         </View>
+
+        {data.standaloneEstimates && data.standaloneEstimates.length > 0 && (
+          <View className="mt-6">
+            <View className="px-5 mb-2">
+              <Text className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                {labels.sections.estimates}
+              </Text>
+            </View>
+            <View className="mx-5 bg-white rounded-2xl overflow-hidden">
+              {data.standaloneEstimates.map((est, i, arr) => (
+                <View key={est.id}>
+                  <EstimateRow
+                    estimate={est}
+                    token={token}
+                    labels={labels}
+                    onChanged={load}
+                  />
+                  {i < arr.length - 1 && (
+                    <View className="h-px bg-gray-100 ml-4" />
+                  )}
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
 
         {data.projects.length === 0 ? (
           <View className="px-5 py-12">
@@ -305,6 +341,26 @@ function ProjectSection({
                   )}
                 </View>
               ))}
+          </View>
+        </Section>
+      )}
+
+      {project.estimates && project.estimates.length > 0 && (
+        <Section title={labels.sections.estimates}>
+          <View className="bg-white rounded-2xl overflow-hidden">
+            {project.estimates.map((est, i, arr) => (
+              <View key={est.id}>
+                <EstimateRow
+                  estimate={est}
+                  token={token}
+                  labels={labels}
+                  onChanged={onSent}
+                />
+                {i < arr.length - 1 && (
+                  <View className="h-px bg-gray-100 ml-4" />
+                )}
+              </View>
+            ))}
           </View>
         </Section>
       )}
@@ -517,6 +573,117 @@ function InvoiceRow({
               {labels.payNow}
             </Text>
           </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function EstimateRow({
+  estimate,
+  token,
+  labels,
+  onChanged,
+}: {
+  estimate: PortalEstimate;
+  token: string | string[] | undefined;
+  labels: PortalLabels;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const tokenStr = Array.isArray(token) ? token[0] : token;
+  const symbol = currencySymbol(estimate.currency);
+  const pdfUrl = tokenStr
+    ? apiUrl(
+        `/api/estimates/${estimate.id}/pdf?token=${encodeURIComponent(tokenStr)}`,
+      )
+    : null;
+  const canDecide = estimate.status === "sent";
+  const statusLabel =
+    (labels.estimateStatus as any)[estimate.status] ?? estimate.status;
+
+  async function decide(decision: "accept" | "decline") {
+    if (!tokenStr) return;
+    if (decision === "decline") {
+      const ok =
+        Platform.OS === "web" && typeof window !== "undefined"
+          ? window.confirm(labels.confirmDecline)
+          : true;
+      if (!ok) return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(apiUrl(`/api/estimates/${estimate.id}/accept`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tokenStr, decision }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      onChanged();
+    } catch (e: any) {
+      Alert.alert(labels.commonError, e?.message || "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View className="p-3">
+      <View className="flex-row items-center">
+        <View className="w-10 h-10 rounded-lg bg-surface items-center justify-center mr-3">
+          <FileText size={18} color="#1D9E75" />
+        </View>
+        <View className="flex-1">
+          <Text className="text-sm font-medium text-gray-900">
+            {estimate.estimate_number ?? "Estimate"}
+          </Text>
+          <Text className="text-xs text-gray-500 mt-0.5">
+            {symbol}
+            {Number(estimate.total).toFixed(2)} · {statusLabel}
+            {estimate.valid_until
+              ? ` · ${labels.validUntil.replace("{date}", estimate.valid_until)}`
+              : ""}
+          </Text>
+        </View>
+      </View>
+      <View className="flex-row gap-2 mt-3">
+        {pdfUrl && (
+          <TouchableOpacity
+            onPress={() => Linking.openURL(pdfUrl)}
+            className="flex-1 rounded-xl py-2 border border-gray-200 flex-row items-center justify-center"
+          >
+            <Download size={14} color="#1A1A1A" />
+            <Text className="text-sm text-gray-900 font-medium ml-1.5">
+              {labels.pdf}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {canDecide && (
+          <>
+            <TouchableOpacity
+              onPress={() => decide("decline")}
+              disabled={busy}
+              className="flex-1 rounded-xl py-2 border border-gray-200 flex-row items-center justify-center"
+            >
+              <Text className="text-sm text-gray-700 font-medium">
+                {labels.decline}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => decide("accept")}
+              disabled={busy}
+              className={`flex-1 rounded-xl py-2 flex-row items-center justify-center ${
+                busy ? "bg-primary/60" : "bg-primary"
+              }`}
+            >
+              <Text className="text-sm text-white font-semibold">
+                {busy ? "…" : labels.accept}
+              </Text>
+            </TouchableOpacity>
+          </>
         )}
       </View>
     </View>

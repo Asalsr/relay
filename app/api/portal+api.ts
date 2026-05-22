@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     return Response.json({ error: "Invalid portal link" }, { status: 404 });
   }
 
-  const [projectsRes, invoicesRes] = await Promise.all([
+  const [projectsRes, invoicesRes, estimatesRes] = await Promise.all([
     supabaseAdmin
       .from("projects")
       .select(
@@ -32,6 +32,14 @@ export async function GET(request: Request) {
       )
       .eq("client_id", client.id)
       .neq("status", "draft")
+      .order("created_at", { ascending: false }),
+    supabaseAdmin
+      .from("estimates")
+      .select(
+        "id, project_id, estimate_number, total, currency, status, valid_until, created_at",
+      )
+      .eq("client_id", client.id)
+      .in("status", ["sent", "accepted", "declined", "expired", "converted"])
       .order("created_at", { ascending: false }),
   ]);
 
@@ -94,13 +102,27 @@ export async function GET(request: Request) {
     created_at: string;
   }>;
 
+  const estimates = (estimatesRes.data ?? []) as Array<{
+    id: string;
+    project_id: string | null;
+    estimate_number: string | null;
+    total: number;
+    currency: string;
+    status: string;
+    valid_until: string | null;
+    created_at: string;
+  }>;
+  const standaloneEstimates = estimates.filter((e) => !e.project_id);
+
   return Response.json({
     client,
+    standaloneEstimates,
     projects: projects.map((p) => ({
       ...p,
       updates: updates.filter((u) => u.project_id === p.id),
       files: visibleFiles.filter((f) => f.project_id === p.id),
       invoices: (invoicesRes.data ?? []).filter((i) => i.project_id === p.id),
+      estimates: estimates.filter((e) => e.project_id === p.id),
       messages: messages.filter((m) => m.project_id === p.id),
     })),
   });

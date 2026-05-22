@@ -9,7 +9,7 @@ import {
   RefreshControl,
 } from "react-native";
 import { Stack, router, useLocalSearchParams, useFocusEffect } from "expo-router";
-import { Mail, Phone, Building2, FileText, FolderKanban, Trash2 } from "lucide-react-native";
+import { Mail, Phone, Building2, FileText, FolderKanban, Trash2, FileSignature } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 
 type Client = {
@@ -30,40 +30,55 @@ type Invoice = {
   status: string;
   currency: string;
 };
+type Estimate = {
+  id: string;
+  estimate_number: string | null;
+  total: number;
+  status: string;
+  currency: string;
+};
 
 export default function ClientDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [client, setClient] = useState<Client | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
-    const [clientRes, projectsRes, invoicesRes] = await Promise.all([
-      supabase
-        .from("clients")
-        .select("id, name, email, company, phone, notes, avatar_color")
-        .eq("id", id)
-        .single(),
-      supabase
-        .from("projects")
-        .select("id, title, status")
-        .eq("client_id", id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("invoices")
-        .select("id, invoice_number, total, status, currency")
-        .eq("client_id", id)
-        .order("created_at", { ascending: false }),
-    ]);
+    const [clientRes, projectsRes, invoicesRes, estimatesRes] =
+      await Promise.all([
+        supabase
+          .from("clients")
+          .select("id, name, email, company, phone, notes, avatar_color")
+          .eq("id", id)
+          .single(),
+        supabase
+          .from("projects")
+          .select("id, title, status")
+          .eq("client_id", id)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("invoices")
+          .select("id, invoice_number, total, status, currency")
+          .eq("client_id", id)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("estimates")
+          .select("id, estimate_number, total, status, currency")
+          .eq("client_id", id)
+          .order("created_at", { ascending: false }),
+      ]);
     if (clientRes.error) {
       console.error("[ClientDetail] load failed", clientRes.error);
     }
     setClient((clientRes.data as Client) ?? null);
     setProjects((projectsRes.data as Project[]) ?? []);
     setInvoices((invoicesRes.data as Invoice[]) ?? []);
+    setEstimates((estimatesRes.data as Estimate[]) ?? []);
     setLoading(false);
   }, [id]);
 
@@ -200,6 +215,49 @@ export default function ClientDetailScreen() {
                   </View>
                 </TouchableOpacity>
                 {i < projects.length - 1 && <Divider />}
+              </View>
+            ))
+          )}
+        </View>
+
+        <View className="px-4 mb-2 flex-row items-center justify-between">
+          <Text className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+            Estimates ({estimates.length})
+          </Text>
+          <TouchableOpacity
+            onPress={() =>
+              router.push(
+                `/(app)/estimates/new?clientId=${client.id}` as any,
+              )
+            }
+          >
+            <Text className="text-xs font-medium text-primary">+ New</Text>
+          </TouchableOpacity>
+        </View>
+        <View className="mx-4 bg-white rounded-2xl overflow-hidden mb-6">
+          {estimates.length === 0 ? (
+            <EmptyRow text="No estimates yet." />
+          ) : (
+            estimates.map((est, i) => (
+              <View key={est.id}>
+                <TouchableOpacity
+                  onPress={() =>
+                    router.push(`/(app)/estimates/${est.id}` as any)
+                  }
+                  className="px-4 py-3 flex-row items-center"
+                >
+                  <FileSignature size={18} color="#1D9E75" />
+                  <View className="ml-3 flex-1">
+                    <Text className="text-base text-gray-900">
+                      {est.estimate_number ?? "Draft estimate"}
+                    </Text>
+                    <Text className="text-xs text-gray-500 mt-0.5">
+                      {currencySymbol(est.currency)}
+                      {Number(est.total ?? 0).toFixed(2)} · {est.status}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+                {i < estimates.length - 1 && <Divider />}
               </View>
             ))
           )}

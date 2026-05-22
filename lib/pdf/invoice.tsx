@@ -20,7 +20,10 @@ export type LineItem = {
   total: number;
 };
 
+export type DocumentKind = "invoice" | "estimate";
+
 export type InvoicePdfData = {
+  kind?: DocumentKind;
   invoice: {
     invoice_number: string | null;
     line_items: LineItem[];
@@ -78,6 +81,14 @@ type Labels = {
   taxId: string;
   thankYou: string;
   discount: string;
+  // Estimate-specific
+  estimate: string;
+  estimateNumber: string;
+  validUntil: string;
+  accepted: string;
+  declined: string;
+  expired: string;
+  estimateThankYou: string;
 };
 
 const LABELS: Record<string, Labels> = {
@@ -103,6 +114,13 @@ const LABELS: Record<string, Labels> = {
     taxId: "Tax ID",
     thankYou: "Thank you for your business.",
     discount: "Discount",
+    estimate: "ESTIMATE",
+    estimateNumber: "Estimate number",
+    validUntil: "Valid until",
+    accepted: "ACCEPTED",
+    declined: "DECLINED",
+    expired: "EXPIRED",
+    estimateThankYou: "Open your portal to accept this estimate.",
   },
   it: {
     invoice: "FATTURA",
@@ -126,6 +144,13 @@ const LABELS: Record<string, Labels> = {
     taxId: "P. IVA",
     thankYou: "Grazie per la collaborazione.",
     discount: "Sconto",
+    estimate: "PREVENTIVO",
+    estimateNumber: "Numero preventivo",
+    validUntil: "Valido fino al",
+    accepted: "ACCETTATO",
+    declined: "RIFIUTATO",
+    expired: "SCADUTO",
+    estimateThankYou: "Apri il portale per accettare questo preventivo.",
   },
   sv: {
     invoice: "FAKTURA",
@@ -149,6 +174,13 @@ const LABELS: Record<string, Labels> = {
     taxId: "Org.nr",
     thankYou: "Tack för förtroendet.",
     discount: "Rabatt",
+    estimate: "OFFERT",
+    estimateNumber: "Offertnummer",
+    validUntil: "Giltigt till",
+    accepted: "ACCEPTERAD",
+    declined: "AVBÖJD",
+    expired: "UTGÅNGEN",
+    estimateThankYou: "Öppna portalen för att acceptera offerten.",
   },
   fa: {
     // Until Persian font is registered (Phase B), keep labels in English so the
@@ -175,6 +207,13 @@ const LABELS: Record<string, Labels> = {
     taxId: "Tax ID",
     thankYou: "Thank you for your business.",
     discount: "Discount",
+    estimate: "ESTIMATE",
+    estimateNumber: "Estimate number",
+    validUntil: "Valid until",
+    accepted: "ACCEPTED",
+    declined: "DECLINED",
+    expired: "EXPIRED",
+    estimateThankYou: "Open your portal to accept this estimate.",
   },
 };
 
@@ -439,8 +478,12 @@ const styles = StyleSheet.create({
 function statusColor(status: string): string {
   switch (status) {
     case "paid":
+    case "accepted":
+    case "converted":
       return "#1D9E75";
     case "overdue":
+    case "declined":
+    case "expired":
       return "#E24B4A";
     case "draft":
       return "#6B6B68";
@@ -457,12 +500,20 @@ function statusLabel(status: string, t: Labels): string {
       return t.overdue;
     case "draft":
       return t.draft;
+    case "accepted":
+    case "converted":
+      return t.accepted;
+    case "declined":
+      return t.declined;
+    case "expired":
+      return t.expired;
     default:
       return t.due;
   }
 }
 
 export function InvoiceDocument({
+  kind = "invoice",
   invoice,
   business,
   client,
@@ -470,10 +521,14 @@ export function InvoiceDocument({
 }: InvoicePdfData) {
   const t = LABELS[language] ?? LABELS.en;
   const items = Array.isArray(invoice.line_items) ? invoice.line_items : [];
+  const isEstimate = kind === "estimate";
+  const docTitle = isEstimate ? t.estimate : t.invoice;
+  const numberLabel = isEstimate ? t.estimateNumber : t.invoiceNumber;
+  const dateLabel = isEstimate ? t.validUntil : t.dueDate;
 
   return (
     <Document
-      title={invoice.invoice_number ?? "Invoice"}
+      title={invoice.invoice_number ?? (isEstimate ? "Estimate" : "Invoice")}
       author={business.name}
       creator="Relay"
       producer="Relay"
@@ -497,7 +552,7 @@ export function InvoiceDocument({
             <Text style={styles.businessMeta}>{business.email}</Text>
           </View>
           <View style={styles.headerRight}>
-            <Text style={styles.invoiceTitle}>{t.invoice}</Text>
+            <Text style={styles.invoiceTitle}>{docTitle}</Text>
             <View
               style={[
                 styles.statusBadge,
@@ -512,7 +567,7 @@ export function InvoiceDocument({
         {/* Meta */}
         <View style={styles.metaTable}>
           <View style={styles.metaBlock}>
-            <Text style={styles.metaLabel}>{t.invoiceNumber}</Text>
+            <Text style={styles.metaLabel}>{numberLabel}</Text>
             <Text style={styles.metaValue}>
               {invoice.invoice_number ?? "—"}
             </Text>
@@ -525,7 +580,7 @@ export function InvoiceDocument({
           </View>
           {invoice.due_date ? (
             <View style={styles.metaBlock}>
-              <Text style={styles.metaLabel}>{t.dueDate}</Text>
+              <Text style={styles.metaLabel}>{dateLabel}</Text>
               <Text style={styles.metaValue}>
                 {formatDate(invoice.due_date, language)}
               </Text>
@@ -622,8 +677,10 @@ export function InvoiceDocument({
           </View>
         </View>
 
-        {/* Pay online */}
-        {invoice.stripe_payment_link_url && invoice.status !== "paid" ? (
+        {/* Pay online — only for invoices, not estimates */}
+        {!isEstimate &&
+        invoice.stripe_payment_link_url &&
+        invoice.status !== "paid" ? (
           <View style={styles.payBox}>
             <Text style={styles.payLabel}>{t.payOnline}:</Text>
             <Text style={styles.payLink}>{invoice.stripe_payment_link_url}</Text>
@@ -639,7 +696,7 @@ export function InvoiceDocument({
         ) : null}
 
         <Text style={styles.footer} fixed>
-          {t.thankYou}
+          {isEstimate ? t.estimateThankYou : t.thankYou}
         </Text>
       </Page>
     </Document>

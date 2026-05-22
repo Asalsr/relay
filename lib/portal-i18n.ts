@@ -22,17 +22,31 @@ export type PortalLabels = {
     overdue: string;
     cancelled: string;
   };
+  estimateStatus: {
+    draft: string;
+    sent: string;
+    accepted: string;
+    declined: string;
+    expired: string;
+    converted: string;
+  };
   sections: {
     updates: string;
     files: string;
     invoices: string;
+    estimates: string;
     messages: string;
   };
   noUpdates: string;
   noMessages: string;
   due: string;            // "due {date}"
+  validUntil: string;     // "valid until {date}"
   payNow: string;
   pdf: string;
+  accept: string;
+  decline: string;
+  confirmDecline: string;
+  commonError: string;
   sendMessage: string;
   poweredBy: string;
   download: string;
@@ -56,17 +70,31 @@ const en: PortalLabels = {
     overdue: "Overdue",
     cancelled: "Cancelled",
   },
+  estimateStatus: {
+    draft: "Draft",
+    sent: "Awaiting your reply",
+    accepted: "Accepted",
+    declined: "Declined",
+    expired: "Expired",
+    converted: "Accepted",
+  },
   sections: {
     updates: "Updates",
     files: "Files",
     invoices: "Invoices",
+    estimates: "Estimates",
     messages: "Messages",
   },
   noUpdates: "No updates yet.",
   noMessages: "No messages yet.",
   due: "due {date}",
+  validUntil: "valid until {date}",
   payNow: "Pay now",
   pdf: "PDF",
+  accept: "Accept",
+  decline: "Decline",
+  confirmDecline: "Decline this estimate? You can't undo this from here.",
+  commonError: "Something went wrong",
   sendMessage: "Send a message",
   poweredBy: "Powered by Relay",
   download: "Download",
@@ -90,17 +118,31 @@ const it: PortalLabels = {
     overdue: "Scaduta",
     cancelled: "Annullata",
   },
+  estimateStatus: {
+    draft: "Bozza",
+    sent: "In attesa di risposta",
+    accepted: "Accettato",
+    declined: "Rifiutato",
+    expired: "Scaduto",
+    converted: "Accettato",
+  },
   sections: {
     updates: "Aggiornamenti",
     files: "File",
     invoices: "Fatture",
+    estimates: "Preventivi",
     messages: "Messaggi",
   },
   noUpdates: "Ancora nessun aggiornamento.",
   noMessages: "Ancora nessun messaggio.",
   due: "scadenza {date}",
+  validUntil: "valido fino al {date}",
   payNow: "Paga ora",
   pdf: "PDF",
+  accept: "Accetta",
+  decline: "Rifiuta",
+  confirmDecline: "Rifiutare questo preventivo? Non puoi annullare da qui.",
+  commonError: "Si è verificato un errore",
   sendMessage: "Invia un messaggio",
   poweredBy: "Realizzato con Relay",
   download: "Scarica",
@@ -124,17 +166,31 @@ const sv: PortalLabels = {
     overdue: "Förfallen",
     cancelled: "Avbruten",
   },
+  estimateStatus: {
+    draft: "Utkast",
+    sent: "Väntar på ditt svar",
+    accepted: "Accepterad",
+    declined: "Avböjd",
+    expired: "Utgången",
+    converted: "Accepterad",
+  },
   sections: {
     updates: "Uppdateringar",
     files: "Filer",
     invoices: "Fakturor",
+    estimates: "Offerter",
     messages: "Meddelanden",
   },
   noUpdates: "Inga uppdateringar än.",
   noMessages: "Inga meddelanden än.",
   due: "förfaller {date}",
+  validUntil: "giltig till {date}",
   payNow: "Betala nu",
   pdf: "PDF",
+  accept: "Acceptera",
+  decline: "Avböj",
+  confirmDecline: "Avböja den här offerten? Det går inte att ångra härifrån.",
+  commonError: "Något gick fel",
   sendMessage: "Skicka ett meddelande",
   poweredBy: "Drivs av Relay",
   download: "Ladda ner",
@@ -158,17 +214,31 @@ const fa: PortalLabels = {
     overdue: "گذشته",
     cancelled: "لغوشده",
   },
+  estimateStatus: {
+    draft: "پیش‌نویس",
+    sent: "در انتظار پاسخ شما",
+    accepted: "تأیید شد",
+    declined: "رد شد",
+    expired: "منقضی",
+    converted: "تأیید شد",
+  },
   sections: {
     updates: "به‌روزرسانی‌ها",
     files: "فایل‌ها",
     invoices: "فاکتورها",
+    estimates: "پیش‌فاکتورها",
     messages: "پیام‌ها",
   },
   noUpdates: "هنوز به‌روزرسانی ندارید.",
   noMessages: "هنوز پیامی ندارید.",
   due: "سررسید {date}",
+  validUntil: "معتبر تا {date}",
   payNow: "اکنون پرداخت کنید",
   pdf: "PDF",
+  accept: "تأیید",
+  decline: "رد",
+  confirmDecline: "این پیش‌فاکتور رد شود؟ از اینجا قابل بازگشت نیست.",
+  commonError: "خطایی رخ داد",
   sendMessage: "ارسال پیام",
   poweredBy: "ساخته‌شده با Relay",
   download: "دانلود",
