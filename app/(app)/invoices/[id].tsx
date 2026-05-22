@@ -50,6 +50,9 @@ type Invoice = {
   discount_amount: number | null;
   discount_type: "flat" | "percent" | null;
   discount_label: string | null;
+  late_fee_amount: number | null;
+  late_fee_type: "flat" | "percent" | null;
+  late_fee_applied_at: string | null;
   client_id: string;
   project_id: string | null;
   clients: { id: string; name: string; email: string | null; company: string | null; avatar_color: string | null } | null;
@@ -68,7 +71,7 @@ export default function InvoiceDetailScreen() {
     const { data, error } = await supabase
       .from("invoices")
       .select(
-        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, discount_amount, discount_type, discount_label, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
+        "id, invoice_number, line_items, subtotal, tax_rate, tax_amount, total, currency, status, due_date, notes, paid_at, stripe_payment_link_url, reminder_log, discount_amount, discount_type, discount_label, late_fee_amount, late_fee_type, late_fee_applied_at, client_id, project_id, clients(id, name, email, company, avatar_color), projects(id, title)",
       )
       .eq("id", id)
       .single();
@@ -201,6 +204,40 @@ export default function InvoiceDetailScreen() {
     Linking.openURL(url).catch(() =>
       Alert.alert("Could not open PDF", "Please try again."),
     );
+  }
+
+  async function handleApplyLateFee() {
+    if (!invoice) return;
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    const confirmed = webConfirm(
+      "Apply the late fee? This adds a line item and recalculates the total. Any existing payment link becomes outdated and needs to be regenerated.",
+    );
+    if (!confirmed) return;
+    try {
+      const res = await fetch(
+        apiUrl(`/api/invoices/${invoice.id}/apply-late-fee`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: user.id }),
+        },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        crossAlert("Could not apply late fee", body?.error ?? "Unknown error");
+        return;
+      }
+      crossAlert(
+        "Late fee applied",
+        "The invoice has been updated. Tap 'Send invoice' to create a new payment link with the updated total.",
+      );
+      await load();
+    } catch (e: any) {
+      crossAlert("Could not apply late fee", e?.message ?? "Network error");
+    }
   }
 
   async function handleSendReminder() {
@@ -487,6 +524,43 @@ export default function InvoiceDetailScreen() {
           </View>
         )}
 
+        {invoice.status === "overdue" &&
+          Number(invoice.late_fee_amount ?? 0) > 0 &&
+          !invoice.late_fee_applied_at && (
+            <View className="mx-4 mb-3 bg-amber-50 border border-amber-200 rounded-2xl overflow-hidden">
+              <TouchableOpacity
+                onPress={handleApplyLateFee}
+                className="px-4 py-4 flex-row items-center"
+              >
+                <View className="ml-0 flex-1">
+                  <Text className="text-base text-amber-900 font-semibold">
+                    Apply late fee
+                    {invoice.late_fee_type === "percent"
+                      ? ` (${Number(invoice.late_fee_amount).toFixed(0)}%)`
+                      : ` (${currencySymbol(invoice.currency)}${Number(invoice.late_fee_amount).toFixed(2)})`}
+                  </Text>
+                  <Text className="text-xs text-amber-900/80 mt-0.5">
+                    Adds a line item and updates the total. You'll need to
+                    create a new payment link after this.
+                  </Text>
+                </View>
+                <ExternalLink size={14} color="#B45309" />
+              </TouchableOpacity>
+            </View>
+          )}
+
+        {invoice.late_fee_applied_at && !invoice.stripe_payment_link_url && (
+          <View className="mx-4 mb-3 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
+            <Text className="text-sm text-amber-900 font-medium">
+              Late fee applied
+            </Text>
+            <Text className="text-xs text-amber-900/80 mt-1">
+              The previous payment link no longer matches the new total. Tap
+              "Send invoice" below to create a fresh link.
+            </Text>
+          </View>
+        )}
+
         <TouchableOpacity
           onPress={handleDownloadPdf}
           className="mx-4 mb-3 rounded-2xl bg-white border border-gray-200 py-4 flex-row items-center justify-center"
@@ -530,6 +604,29 @@ export default function InvoiceDetailScreen() {
             </TouchableOpacity>
           </>
         )}
+
+        {invoice.status === "overdue" &&
+          !invoice.stripe_payment_link_url &&
+          invoice.late_fee_applied_at && (
+            <TouchableOpacity
+              onPress={handleSend}
+              disabled={sending}
+              className={`mx-4 mb-3 rounded-2xl py-4 flex-row items-center justify-center ${
+                sending ? "bg-primary/60" : "bg-primary"
+              }`}
+            >
+              {sending ? (
+                <ActivityIndicator color="white" />
+              ) : (
+                <>
+                  <Send size={18} color="white" />
+                  <Text className="ml-2 text-base text-white font-semibold">
+                    Create new payment link
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
 
         {(invoice.status === "sent" || invoice.status === "overdue") && (
           <TouchableOpacity

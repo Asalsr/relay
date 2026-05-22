@@ -70,6 +70,8 @@ export default function NewInvoiceScreen() {
   const [discountAmount, setDiscountAmount] = useState("");
   const [discountType, setDiscountType] = useState<"flat" | "percent">("flat");
   const [discountLabel, setDiscountLabel] = useState("");
+  const [lateFeeAmount, setLateFeeAmount] = useState("");
+  const [lateFeeType, setLateFeeType] = useState<"flat" | "percent">("flat");
 
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -84,7 +86,7 @@ export default function NewInvoiceScreen() {
         ? supabase
             .from("invoices")
             .select(
-              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status, discount_amount, discount_type, discount_label",
+              "id, client_id, project_id, invoice_number, line_items, tax_rate, currency, due_date, notes, status, discount_amount, discount_type, discount_label, late_fee_amount, late_fee_type",
             )
             .eq("id", editingId!)
             .single()
@@ -117,6 +119,12 @@ export default function NewInvoiceScreen() {
         );
         setDiscountType((inv.discount_type as "flat" | "percent") ?? "flat");
         setDiscountLabel(inv.discount_label ?? "");
+        setLateFeeAmount(
+          inv.late_fee_amount && Number(inv.late_fee_amount) > 0
+            ? String(inv.late_fee_amount)
+            : "",
+        );
+        setLateFeeType((inv.late_fee_type as "flat" | "percent") ?? "flat");
         const items = Array.isArray(inv.line_items) ? inv.line_items : [];
         if (items.length) {
           setLineItems(
@@ -251,6 +259,8 @@ export default function NewInvoiceScreen() {
       discount_amount: parseFloat(discountAmount) || 0,
       discount_type: discountType,
       discount_label: discountLabel.trim() || null,
+      late_fee_amount: parseFloat(lateFeeAmount) || 0,
+      late_fee_type: lateFeeType,
       updated_at: new Date().toISOString(),
     };
 
@@ -468,6 +478,36 @@ export default function NewInvoiceScreen() {
             value={`${symbol}${total.toFixed(2)}`}
             bold
           />
+
+          <View className="h-px bg-gray-100 my-3" />
+          <Text className="text-xs text-gray-500 mb-2">
+            Optional: late fee applied automatically when the invoice goes
+            overdue. You can also apply it manually from the invoice detail.
+          </Text>
+          <View className="flex-row items-center justify-between">
+            <Text className="text-sm text-gray-600">Late fee</Text>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                className="bg-surface rounded-lg px-3 py-1.5 text-base text-gray-900 border border-gray-100 w-20 text-right"
+                placeholder="0"
+                keyboardType="decimal-pad"
+                value={lateFeeAmount}
+                onChangeText={(v) =>
+                  setLateFeeAmount(v.replace(/[^0-9.]/g, ""))
+                }
+              />
+              <TouchableOpacity
+                onPress={() =>
+                  setLateFeeType(lateFeeType === "flat" ? "percent" : "flat")
+                }
+                className="bg-surface rounded-lg px-3 py-1.5 border border-gray-100"
+              >
+                <Text className="text-sm text-gray-900 font-medium">
+                  {lateFeeType === "flat" ? symbol : "%"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
 
         <View className="flex-row gap-3">
