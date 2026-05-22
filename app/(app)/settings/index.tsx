@@ -420,7 +420,7 @@ export default function SettingsScreen() {
     setSwitching(false);
   }
 
-  async function handleExportData() {
+  async function handleExportData(format: "html" | "json" = "html") {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -429,8 +429,27 @@ export default function SettingsScreen() {
       return;
     }
     const url = apiUrl(
-      `/api/account/export?userId=${encodeURIComponent(user.id)}`,
+      `/api/account/export?userId=${encodeURIComponent(user.id)}&format=${format}`,
     );
+    // On web, the HTML report should open in a new tab (so the user can
+    // browse it, print, or save as PDF). JSON always downloads as an
+    // attachment via the server's Content-Disposition.
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      if (format === "html") {
+        window.open(url, "_blank", "noopener");
+      } else {
+        // For JSON we still want a download — let the anchor's download
+        // attribute kick in.
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `relay-export-${new Date().toISOString().slice(0, 10)}.json`;
+        a.target = "_blank";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+      return;
+    }
     Linking.openURL(url).catch(() =>
       crossAlert("Could not open export", "Please try again."),
     );
@@ -879,7 +898,7 @@ export default function SettingsScreen() {
           </>
         )}
         <TouchableOpacity
-          onPress={handleExportData}
+          onPress={() => handleExportData("html")}
           className="px-4 py-4 flex-row items-center"
         >
           <Download size={18} color="#1A1A1A" />
@@ -888,8 +907,17 @@ export default function SettingsScreen() {
               Export my data
             </Text>
             <Text className="text-xs text-gray-500 mt-0.5">
-              Download a JSON file of everything in your account.
+              Opens a printable report with all your clients, projects, and
+              invoices. From there you can save as PDF.
             </Text>
+            <TouchableOpacity
+              onPress={() => handleExportData("json")}
+              className="mt-1"
+            >
+              <Text className="text-xs text-primary">
+                Or download raw JSON (for re-import) →
+              </Text>
+            </TouchableOpacity>
           </View>
         </TouchableOpacity>
         <View className="h-px bg-gray-100 ml-4" />
