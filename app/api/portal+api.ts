@@ -9,7 +9,7 @@ export async function GET(request: Request) {
 
   const { data: client, error: clientErr } = await supabaseAdmin
     .from("clients")
-    .select("id, name, company, email, avatar_color")
+    .select("id, name, company, email, avatar_color, language")
     .eq("portal_token", token)
     .single();
 

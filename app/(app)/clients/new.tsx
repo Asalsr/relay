@@ -10,17 +10,27 @@ import {
   Platform,
 } from "react-native";
 import { router } from "expo-router";
+import { useTranslation } from "react-i18next";
 import { supabase } from "../../../lib/supabase";
 
 const AVATAR_COLORS = ["#1D9E75", "#3B82F6", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899"];
 
+const PORTAL_LANGUAGES: { code: "en" | "it" | "sv" | "fa"; label: string }[] = [
+  { code: "en", label: "English" },
+  { code: "it", label: "Italiano" },
+  { code: "sv", label: "Svenska" },
+  { code: "fa", label: "فارسی" },
+];
+
 export default function NewClientScreen() {
+  const { t } = useTranslation();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [company, setCompany] = useState("");
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [color, setColor] = useState(AVATAR_COLORS[0]);
+  const [language, setLanguage] = useState<"en" | "it" | "sv" | "fa">("en");
   const [saving, setSaving] = useState(false);
 
   async function handleSave() {
@@ -47,6 +57,7 @@ export default function NewClientScreen() {
         phone: phone.trim() || null,
         notes: notes.trim() || null,
         avatar_color: color,
+        language,
       })
       .select("id")
       .single();
@@ -123,6 +134,35 @@ export default function NewClientScreen() {
             style={{ minHeight: 96, textAlignVertical: "top" }}
           />
         </Field>
+
+        <Text className="text-sm font-medium text-gray-700 mb-2 mt-2">
+          {t("portalLanguage.label")}
+        </Text>
+        <Text className="text-xs text-gray-500 mb-2">
+          {t("portalLanguage.hint")}
+        </Text>
+        <View className="flex-row flex-wrap gap-2 mb-6">
+          {PORTAL_LANGUAGES.map((opt) => {
+            const selected = language === opt.code;
+            return (
+              <TouchableOpacity
+                key={opt.code}
+                onPress={() => setLanguage(opt.code)}
+                className={`px-3 py-2 rounded-xl border ${
+                  selected
+                    ? "bg-primary border-primary"
+                    : "bg-white border-gray-200"
+                }`}
+              >
+                <Text
+                  className={`text-sm font-medium ${selected ? "text-white" : "text-gray-700"}`}
+                >
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         <Text className="text-sm font-medium text-gray-700 mb-2 mt-2">
           Avatar color

@@ -21,9 +21,11 @@ import {
   Mail,
   Calendar,
   Pencil,
+  Download,
 } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import { apiUrl } from "../../../lib/api";
+import { copyToClipboard } from "../../../lib/clipboard";
 
 type Invoice = {
   id: string;
@@ -171,18 +173,29 @@ export default function InvoiceDetailScreen() {
     else router.replace("/(app)/invoices");
   }
 
-  function handleCopyLink() {
+  async function handleCopyLink() {
     if (!invoice?.stripe_payment_link_url) return;
-    if (
-      Platform.OS === "web" &&
-      typeof navigator !== "undefined" &&
-      navigator.clipboard
-    ) {
-      navigator.clipboard.writeText(invoice.stripe_payment_link_url);
+    const ok = await copyToClipboard(invoice.stripe_payment_link_url);
+    if (ok) {
       Alert.alert("Copied", "Payment link copied to clipboard.");
     } else {
       Alert.alert("Payment link", invoice.stripe_payment_link_url);
     }
+  }
+
+  async function handleDownloadPdf() {
+    if (!invoice) return;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      Alert.alert("Not signed in", "Please sign in again.");
+      return;
+    }
+    const url = apiUrl(
+      `/api/invoices/${invoice.id}/pdf?userId=${encodeURIComponent(user.id)}`,
+    );
+    Linking.openURL(url).catch(() =>
+      Alert.alert("Could not open PDF", "Please try again."),
+    );
   }
 
   if (loading) {
@@ -390,6 +403,16 @@ export default function InvoiceDetailScreen() {
             </View>
           </>
         ) : null}
+
+        <TouchableOpacity
+          onPress={handleDownloadPdf}
+          className="mx-4 mb-3 rounded-2xl bg-white border border-gray-200 py-4 flex-row items-center justify-center"
+        >
+          <Download size={18} color="#1A1A1A" />
+          <Text className="ml-2 text-base text-gray-900 font-semibold">
+            Download PDF
+          </Text>
+        </TouchableOpacity>
 
         {invoice.status === "draft" && (
           <>

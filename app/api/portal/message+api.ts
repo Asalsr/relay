@@ -1,4 +1,6 @@
 import { supabaseAdmin } from "../../../lib/supabase-admin";
+import { sendExpoPush } from "../../../lib/push-server";
+import { sendEmail, emailLayout, escapeHtml } from "../../../lib/email";
 
 export async function POST(request: Request) {
   let body: {
@@ -34,7 +36,9 @@ export async function POST(request: Request) {
 
   const { data: project, error: projectErr } = await supabaseAdmin
     .from("projects")
-    .select("id, title, user_id, users(expo_push_token)")
+    .select(
+      "id, title, user_id, users(email, full_name, business_name, expo_push_token)",
+    )
     .eq("id", projectId)
     .eq("client_id", client.id)
     .single();
@@ -61,47 +65,77 @@ export async function POST(request: Request) {
     return Response.json({ error: error.message }, { status: 500 });
   }
 
-  // Fire push to the freelancer who owns the project. Fire-and-forget — a
-  // push failure shouldn't block the message-send response.
-  const pushToken = (project as any)?.users?.expo_push_token as
-    | string
-    | undefined;
-  if (pushToken) {
+  // Fire push + email to the freelancer who owns the project. Fire-and-forget
+  // — neither failing should block the message-send response.
+  const owner = (project as any)?.users as
+    | {
+        email: string | null;
+        full_name: string | null;
+        business_name: string | null;
+        expo_push_token: string | null;
+      }
+    | null;
+
+  const messagePreview = content.trim().slice(0, 140);
+
+  if (owner?.expo_push_token) {
     sendExpoPush({
-      to: pushToken,
+      to: owner.expo_push_token,
       title: `${client.name} sent a message`,
-      body: content.trim().slice(0, 140),
+      body: messagePreview,
       data: { kind: "message", projectId: project.id },
     }).catch((e) => console.warn("[portal/message] push failed", e));
+  }
+
+  if (owner?.email) {
+    notifyFreelancerOfMessage({
+      to: owner.email,
+      userId: project.user_id,
+      projectId: project.id,
+      projectTitle: project.title,
+      clientName: client.name,
+      messagePreview,
+    }).catch((e) => console.warn("[portal/message] email failed", e));
   }
 
   return Response.json({ ok: true, id: data.id, created_at: data.created_at });
 }
 
-async function sendExpoPush(message: {
+async function notifyFreelancerOfMessage(args: {
   to: string;
-  title: string;
-  body: string;
-  data?: Record<string, unknown>;
-}) {
-  const res = await fetch("https://exp.host/--/api/v2/push/send", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Accept-encoding": "gzip, deflate",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      ...message,
-      sound: "default",
-      priority: "high",
-    }),
+  userId: string;
+  projectId: string;
+  projectTitle: string;
+  clientName: string;
+  messagePreview: string;
+}): Promise<void> {
+  const appUrl =
+    process.env.EXPO_PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    "https://relay.app";
+  const projectUrl = `${appUrl.replace(/\/$/, "")}/projects/${args.projectId}`;
+
+  const subject = `${args.clientName} sent you a message`;
+  const html = emailLayout({
+    preview: subject,
+    body: `
+      <h2 style="margin:0 0 8px;font-size:20px;color:#1A1A1A;">New message</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:#6B6B68;">From ${escapeHtml(args.clientName)} on ${escapeHtml(args.projectTitle)}</p>
+      <blockquote style="margin:0;padding:12px 16px;border-left:3px solid #1D9E75;background:#F7F6F2;border-radius:6px;font-size:14px;line-height:1.5;color:#1A1A1A;">
+        ${escapeHtml(args.messagePreview)}
+      </blockquote>
+    `,
+    cta: { label: "Open in Relay", url: projectUrl },
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`expo push ${res.status}: ${text.slice(0, 200)}`);
-  }
-  return res.json();
+  await sendEmail({
+    to: args.to,
+    subject,
+    html,
+    text: `${args.clientName} sent you a message on ${args.projectTitle}:\n\n${args.messagePreview}\n\nOpen in Relay: ${projectUrl}`,
+    userId: args.userId,
+    template: "freelancer_new_message",
+    relatedId: args.projectId,
+  });
 }
 
 export async function PATCH(request: Request) {

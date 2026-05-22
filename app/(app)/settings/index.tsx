@@ -14,7 +14,20 @@ import {
 import { useTranslation } from "react-i18next";
 import { useLocalSearchParams } from "expo-router";
 import * as Updates from "expo-updates";
-import { Check, CreditCard, ExternalLink, AlertCircle, User } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
+import { Image } from "react-native";
+import {
+  Check,
+  CreditCard,
+  ExternalLink,
+  AlertCircle,
+  User,
+  Image as ImageIcon,
+  Trash2,
+  Upload,
+  Download,
+  ShieldAlert,
+} from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import { setLanguage, SUPPORTED_LANGUAGES, type SupportedLanguage } from "../../../lib/i18n";
 import { clearPushToken } from "../../../lib/push";
@@ -41,6 +54,14 @@ type Profile = {
   plan: string | null;
 };
 
+type Business = {
+  name: string;
+  address: string;
+  taxId: string;
+  logoUrl: string | null;
+  logoPath: string | null;
+};
+
 export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
   const params = useLocalSearchParams<{ stripe?: string }>();
@@ -54,6 +75,16 @@ export default function SettingsScreen() {
   const [fullNameDraft, setFullNameDraft] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
 
+  const [business, setBusiness] = useState<Business | null>(null);
+  const [businessNameDraft, setBusinessNameDraft] = useState("");
+  const [addressDraft, setAddressDraft] = useState("");
+  const [taxIdDraft, setTaxIdDraft] = useState("");
+  const [savingBusiness, setSavingBusiness] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
+  const [hasDemo, setHasDemo] = useState(false);
+  const [clearingDemo, setClearingDemo] = useState(false);
+
   const loadProfile = useCallback(async () => {
     setProfileLoading(true);
     const {
@@ -66,7 +97,9 @@ export default function SettingsScreen() {
     }
     const { data } = await supabase
       .from("users")
-      .select("email, full_name, plan")
+      .select(
+        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path",
+      )
       .eq("id", user.id)
       .single();
     const p: Profile = {
@@ -76,8 +109,61 @@ export default function SettingsScreen() {
     };
     setProfile(p);
     setFullNameDraft(p.fullName);
+
+    const b: Business = {
+      name: data?.business_name ?? "",
+      address: data?.business_address ?? "",
+      taxId: data?.business_tax_id ?? "",
+      logoUrl: data?.business_logo_url ?? null,
+      logoPath: data?.business_logo_path ?? null,
+    };
+    setBusiness(b);
+    setBusinessNameDraft(b.name);
+    setAddressDraft(b.address);
+    setTaxIdDraft(b.taxId);
+
+    // Look for demo data so we can show "Remove demo data" if present.
+    const { count: demoCount } = await supabase
+      .from("clients")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .eq("is_demo", true);
+    setHasDemo((demoCount ?? 0) > 0);
+
     setProfileLoading(false);
   }, []);
+
+  async function handleClearDemo() {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    const confirmed =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? window.confirm(
+            "Remove demo data? This deletes the demo client, project, invoices, and messages.",
+          )
+        : true;
+    if (!confirmed) return;
+    setClearingDemo(true);
+    try {
+      const res = await fetch(apiUrl("/api/demo/clear"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        crossAlert("Could not remove demo data", body?.error ?? "Unknown error");
+        return;
+      }
+      setHasDemo(false);
+    } catch (e: any) {
+      crossAlert("Could not remove demo data", e?.message ?? "Network error");
+    } finally {
+      setClearingDemo(false);
+    }
+  }
 
   useEffect(() => {
     loadProfile();
@@ -105,6 +191,133 @@ export default function SettingsScreen() {
       return;
     }
     setProfile({ ...profile, fullName: next });
+  }
+
+  async function saveBusinessField(
+    field: "business_name" | "business_address" | "business_tax_id",
+    nextValue: string,
+    currentValue: string,
+  ) {
+    if (!business) return;
+    const next = nextValue.trim();
+    if (next === currentValue) return;
+    setSavingBusiness(true);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setSavingBusiness(false);
+      return;
+    }
+    const { error } = await supabase
+      .from("users")
+      .update({ [field]: next || null })
+      .eq("id", user.id);
+    setSavingBusiness(false);
+    if (error) {
+      Alert.alert(t("common.error"), error.message);
+      return;
+    }
+    const nextBusiness = { ...business };
+    if (field === "business_name") nextBusiness.name = next;
+    if (field === "business_address") nextBusiness.address = next;
+    if (field === "business_tax_id") nextBusiness.taxId = next;
+    setBusiness(nextBusiness);
+  }
+
+  async function handlePickLogo() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      crossAlert("Permission needed", "Allow photo access to upload a logo.");
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: false,
+      quality: 0.9,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    await uploadLogo(asset.uri, asset.mimeType ?? "image/png", asset.fileName ?? null);
+  }
+
+  async function uploadLogo(uri: string, mimeType: string, fileName: string | null) {
+    setUploadingLogo(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) throw new Error("Not signed in");
+
+      const ext =
+        (fileName && fileName.includes(".") ? fileName.split(".").pop() : null) ||
+        (mimeType.split("/")[1] ?? "png");
+      const cleanExt = ext.toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
+      const path = `${user.id}/branding/logo-${Date.now()}.${cleanExt}`;
+
+      const response = await fetch(uri);
+      const blob = await response.blob();
+      const { error: uploadErr } = await supabase.storage
+        .from("project-files")
+        .upload(path, blob, {
+          contentType: mimeType,
+          upsert: true,
+        });
+      if (uploadErr) throw uploadErr;
+
+      const { data: urlData } = supabase.storage
+        .from("project-files")
+        .getPublicUrl(path);
+
+      // Best-effort: remove the previous logo so we don't leak storage.
+      if (business?.logoPath && business.logoPath !== path) {
+        supabase.storage
+          .from("project-files")
+          .remove([business.logoPath])
+          .catch(() => {});
+      }
+
+      const { error: updateErr } = await supabase
+        .from("users")
+        .update({
+          business_logo_url: urlData.publicUrl,
+          business_logo_path: path,
+        })
+        .eq("id", user.id);
+      if (updateErr) throw updateErr;
+
+      setBusiness((b) =>
+        b ? { ...b, logoUrl: urlData.publicUrl, logoPath: path } : b,
+      );
+    } catch (e: any) {
+      crossAlert("Could not upload logo", e?.message ?? "Unknown error");
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
+
+  async function handleRemoveLogo() {
+    if (!business?.logoPath) return;
+    const confirmed =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? window.confirm("Remove logo?")
+        : true;
+    if (!confirmed) return;
+    const path = business.logoPath;
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    setUploadingLogo(true);
+    const { error: updateErr } = await supabase
+      .from("users")
+      .update({ business_logo_url: null, business_logo_path: null })
+      .eq("id", user.id);
+    if (!updateErr) {
+      setBusiness((b) => (b ? { ...b, logoUrl: null, logoPath: null } : b));
+      supabase.storage.from("project-files").remove([path]).catch(() => {});
+    }
+    setUploadingLogo(false);
   }
 
   const loadStripeStatus = useCallback(async () => {
@@ -177,6 +390,72 @@ export default function SettingsScreen() {
       } catch {}
     }
     setSwitching(false);
+  }
+
+  async function handleExportData() {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      crossAlert("Not signed in", "Please sign in again.");
+      return;
+    }
+    const url = apiUrl(
+      `/api/account/export?userId=${encodeURIComponent(user.id)}`,
+    );
+    Linking.openURL(url).catch(() =>
+      crossAlert("Could not open export", "Please try again."),
+    );
+  }
+
+  async function handleDeleteAccount() {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+
+    // Cross-platform confirmation. On web we ask the user to TYPE the word DELETE.
+    let confirmed = false;
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const typed = window.prompt(
+        "This permanently deletes your account, all your clients, projects, invoices, files, and messages. This cannot be undone.\n\nType DELETE to confirm.",
+      );
+      confirmed = typed === "DELETE";
+    } else {
+      confirmed = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          "Delete account?",
+          "This permanently deletes your account, clients, projects, invoices, files, and messages. This cannot be undone.",
+          [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+            {
+              text: "Delete",
+              style: "destructive",
+              onPress: () => resolve(true),
+            },
+          ],
+        );
+      });
+    }
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch(apiUrl("/api/account/delete"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, confirm: "DELETE" }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        crossAlert("Could not delete account", body?.error ?? "Unknown error");
+        return;
+      }
+      // Force a sign-out so the client state matches the deletion.
+      await clearPushToken().catch(() => {});
+      await supabase.auth.signOut();
+    } catch (e: any) {
+      crossAlert("Could not delete account", e?.message ?? "Network error");
+    }
   }
 
   async function handleConnectStripe() {
@@ -272,6 +551,127 @@ export default function SettingsScreen() {
                   color="#1D9E75"
                   style={{ marginLeft: 8 }}
                 />
+              )}
+            </View>
+          </>
+        )}
+      </View>
+
+      <Text className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
+        Business
+      </Text>
+      <View className="bg-white rounded-2xl px-4 py-4 mb-6">
+        {profileLoading || !business ? (
+          <ActivityIndicator color="#1D9E75" />
+        ) : (
+          <>
+            <Text className="text-xs text-gray-500 mb-3">
+              Shown on invoices, proposals, and the client portal header.
+            </Text>
+
+            {/* Logo */}
+            <Text className="text-xs text-gray-400 mb-1">Logo</Text>
+            <View className="flex-row items-center mb-4">
+              <View className="w-16 h-16 rounded-xl bg-surface border border-gray-100 items-center justify-center mr-3 overflow-hidden">
+                {business.logoUrl ? (
+                  <Image
+                    source={{ uri: business.logoUrl }}
+                    style={{ width: 64, height: 64 }}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <ImageIcon size={24} color="#9B9B97" />
+                )}
+              </View>
+              <View className="flex-1 flex-row gap-2">
+                <TouchableOpacity
+                  onPress={handlePickLogo}
+                  disabled={uploadingLogo}
+                  className={`rounded-xl px-3 py-2 flex-row items-center justify-center ${
+                    uploadingLogo ? "bg-primary/60" : "bg-primary"
+                  }`}
+                >
+                  {uploadingLogo ? (
+                    <ActivityIndicator color="white" />
+                  ) : (
+                    <>
+                      <Upload size={14} color="white" />
+                      <Text className="ml-1.5 text-sm text-white font-medium">
+                        {business.logoUrl ? "Replace" : "Upload"}
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+                {business.logoUrl && (
+                  <TouchableOpacity
+                    onPress={handleRemoveLogo}
+                    disabled={uploadingLogo}
+                    className="rounded-xl px-3 py-2 border border-gray-200 flex-row items-center justify-center"
+                  >
+                    <Trash2 size={14} color="#EF4444" />
+                    <Text className="ml-1.5 text-sm text-red-500">Remove</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+
+            {/* Business name */}
+            <Text className="text-xs text-gray-400 mb-1">Business name</Text>
+            <TextInput
+              className="bg-surface rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100 mb-3"
+              placeholder="Your business or personal name on invoices"
+              value={businessNameDraft}
+              onChangeText={setBusinessNameDraft}
+              onBlur={() =>
+                saveBusinessField("business_name", businessNameDraft, business.name)
+              }
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={() =>
+                saveBusinessField("business_name", businessNameDraft, business.name)
+              }
+            />
+
+            {/* Address */}
+            <Text className="text-xs text-gray-400 mb-1">Address</Text>
+            <TextInput
+              className="bg-surface rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100 mb-3"
+              placeholder="Street, city, country"
+              value={addressDraft}
+              onChangeText={setAddressDraft}
+              onBlur={() =>
+                saveBusinessField(
+                  "business_address",
+                  addressDraft,
+                  business.address,
+                )
+              }
+              multiline
+              numberOfLines={2}
+              style={{ minHeight: 64, textAlignVertical: "top" }}
+            />
+
+            {/* Tax ID */}
+            <Text className="text-xs text-gray-400 mb-1">Tax ID / VAT</Text>
+            <View className="flex-row items-center">
+              <TextInput
+                className="flex-1 bg-surface rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+                placeholder="VAT / IVA / Org. nr"
+                value={taxIdDraft}
+                onChangeText={setTaxIdDraft}
+                onBlur={() =>
+                  saveBusinessField(
+                    "business_tax_id",
+                    taxIdDraft,
+                    business.taxId,
+                  )
+                }
+                autoCorrect={false}
+                autoCapitalize="characters"
+                returnKeyType="done"
+              />
+              {savingBusiness && (
+                <ActivityIndicator color="#1D9E75" style={{ marginLeft: 8 }} />
               )}
             </View>
           </>
@@ -393,7 +793,43 @@ export default function SettingsScreen() {
       <Text className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
         {t("settings.account")}
       </Text>
-      <View className="bg-white rounded-2xl overflow-hidden mb-6">
+      <View className="bg-white rounded-2xl overflow-hidden mb-3">
+        {hasDemo && (
+          <>
+            <TouchableOpacity
+              onPress={handleClearDemo}
+              disabled={clearingDemo}
+              className="px-4 py-4 flex-row items-center"
+            >
+              <Trash2 size={18} color="#1A1A1A" />
+              <View className="ml-3 flex-1">
+                <Text className="text-base text-gray-900 font-medium">
+                  Remove demo data
+                </Text>
+                <Text className="text-xs text-gray-500 mt-0.5">
+                  Deletes the demo client and everything attached to it.
+                </Text>
+              </View>
+              {clearingDemo && <ActivityIndicator color="#1D9E75" />}
+            </TouchableOpacity>
+            <View className="h-px bg-gray-100 ml-4" />
+          </>
+        )}
+        <TouchableOpacity
+          onPress={handleExportData}
+          className="px-4 py-4 flex-row items-center"
+        >
+          <Download size={18} color="#1A1A1A" />
+          <View className="ml-3 flex-1">
+            <Text className="text-base text-gray-900 font-medium">
+              Export my data
+            </Text>
+            <Text className="text-xs text-gray-500 mt-0.5">
+              Download a JSON file of everything in your account.
+            </Text>
+          </View>
+        </TouchableOpacity>
+        <View className="h-px bg-gray-100 ml-4" />
         <TouchableOpacity
           onPress={handleSignOut}
           className="px-4 py-4 flex-row items-center justify-between"
@@ -401,6 +837,23 @@ export default function SettingsScreen() {
           <Text className="text-base text-red-500 font-medium">
             {t("auth.signOut")}
           </Text>
+        </TouchableOpacity>
+      </View>
+
+      <View className="bg-white rounded-2xl overflow-hidden mb-12 border border-red-100">
+        <TouchableOpacity
+          onPress={handleDeleteAccount}
+          className="px-4 py-4 flex-row items-center"
+        >
+          <ShieldAlert size={18} color="#EF4444" />
+          <View className="ml-3 flex-1">
+            <Text className="text-base text-red-500 font-medium">
+              Delete account
+            </Text>
+            <Text className="text-xs text-gray-500 mt-0.5">
+              Permanently remove all your data. Cannot be undone.
+            </Text>
+          </View>
         </TouchableOpacity>
       </View>
     </ScrollView>

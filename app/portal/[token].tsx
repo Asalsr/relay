@@ -19,8 +19,10 @@ import {
   ExternalLink,
   Send,
   Eye,
+  Download,
 } from "lucide-react-native";
 import { apiUrl } from "../../lib/api";
+import { portalLabels, isRTL, portalLocale, type PortalLabels } from "../../lib/portal-i18n";
 
 type PortalUpdate = {
   id: string;
@@ -78,6 +80,7 @@ type PortalData = {
     company: string | null;
     email: string | null;
     avatar_color: string | null;
+    language: string | null;
   };
   projects: PortalProject[];
 };
@@ -145,11 +148,20 @@ export default function PortalScreen() {
   }
 
   const color = data.client.avatar_color || "#1D9E75";
+  const lang = data.client.language || "en";
+  const labels = portalLabels(lang);
+  const writingDir = isRTL(lang) ? "rtl" : "ltr";
+  const locale = portalLocale(lang);
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       className="flex-1 bg-surface"
+      style={
+        Platform.OS === "web"
+          ? ({ direction: writingDir } as any)
+          : undefined
+      }
     >
       <ScrollView
         className="flex-1"
@@ -168,27 +180,34 @@ export default function PortalScreen() {
             </Text>
           </View>
           <Text className="text-2xl font-semibold text-gray-900">
-            Hi, {data.client.name}
+            {labels.greetingHi.replace("{name}", data.client.name)}
           </Text>
           <Text className="text-sm text-gray-500 mt-1">
-            Here's the latest from your projects.
+            {labels.greetingSub}
           </Text>
         </View>
 
         {data.projects.length === 0 ? (
           <View className="px-5 py-12">
             <Text className="text-base text-gray-500 text-center">
-              No projects yet.
+              {labels.noProjects}
             </Text>
           </View>
         ) : (
           data.projects.map((p) => (
-            <ProjectSection key={p.id} project={p} token={token} onSent={load} />
+            <ProjectSection
+              key={p.id}
+              project={p}
+              token={token as string}
+              onSent={load}
+              labels={labels}
+              locale={locale}
+            />
           ))
         )}
 
         <Text className="text-xs text-gray-400 text-center mt-8 px-5">
-          Powered by Relay
+          {labels.poweredBy}
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -199,10 +218,14 @@ function ProjectSection({
   project,
   token,
   onSent,
+  labels,
+  locale,
 }: {
   project: PortalProject;
   token: string;
   onSent: () => void;
+  labels: PortalLabels;
+  locale: string;
 }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -240,7 +263,7 @@ function ProjectSection({
         <Text className="text-lg font-semibold text-gray-900">
           {project.title}
         </Text>
-        <StatusBadge status={project.status} />
+        <StatusBadge status={project.status} labels={labels} />
       </View>
 
       {project.description && (
@@ -249,14 +272,14 @@ function ProjectSection({
         </View>
       )}
 
-      <Section title="Updates">
+      <Section title={labels.sections.updates}>
         {project.updates.length === 0 ? (
-          <EmptyText text="No updates yet." />
+          <EmptyText text={labels.noUpdates} />
         ) : (
           project.updates.map((u) => (
             <View key={u.id} className="bg-white rounded-2xl px-4 py-3 mb-2">
               <Text className="text-xs text-gray-400 mb-1">
-                {formatDate(u.created_at)}
+                {formatDate(u.created_at, locale)}
               </Text>
               <Text className="text-base text-gray-800">{u.content}</Text>
               {project.files
@@ -270,13 +293,13 @@ function ProjectSection({
       </Section>
 
       {project.files.some((f) => !f.update_id) && (
-        <Section title="Files">
+        <Section title={labels.sections.files}>
           <View className="bg-white rounded-2xl overflow-hidden">
             {project.files
               .filter((f) => !f.update_id)
               .map((f, i, arr) => (
                 <View key={f.id}>
-                  <StandaloneFileRow file={f} />
+                  <StandaloneFileRow file={f} locale={locale} />
                   {i < arr.length - 1 && (
                     <View className="h-px bg-gray-100 ml-4" />
                   )}
@@ -287,11 +310,11 @@ function ProjectSection({
       )}
 
       {project.invoices.length > 0 && (
-        <Section title="Invoices">
+        <Section title={labels.sections.invoices}>
           <View className="bg-white rounded-2xl overflow-hidden">
             {project.invoices.map((inv, i, arr) => (
               <View key={inv.id}>
-                <InvoiceRow invoice={inv} />
+                <InvoiceRow invoice={inv} token={token} labels={labels} />
                 {i < arr.length - 1 && (
                   <View className="h-px bg-gray-100 ml-4" />
                 )}
@@ -301,20 +324,20 @@ function ProjectSection({
         </Section>
       )}
 
-      <Section title="Messages">
+      <Section title={labels.sections.messages}>
         {project.messages.length === 0 ? (
-          <EmptyText text="No messages yet." />
+          <EmptyText text={labels.noMessages} />
         ) : (
           <View>
             {project.messages.map((m) => (
-              <PortalMessageBubble key={m.id} message={m} />
+              <PortalMessageBubble key={m.id} message={m} labels={labels} locale={locale} />
             ))}
           </View>
         )}
         <View className="flex-row items-end mt-3">
           <TextInput
             className="flex-1 bg-white rounded-2xl px-4 py-2.5 text-base text-gray-900 border border-gray-100 mr-2"
-            placeholder="Send a message"
+            placeholder={labels.sendMessage}
             placeholderTextColor="#9B9B97"
             value={draft}
             onChangeText={setDraft}
@@ -363,84 +386,152 @@ function EmptyText({ text }: { text: string }) {
 
 function FileLink({ file }: { file: PortalFile }) {
   return (
-    <TouchableOpacity
-      onPress={() => Linking.openURL(file.public_url)}
-      className="flex-row items-center mt-2 pt-2 border-t border-gray-100"
-    >
-      <Paperclip size={14} color="#1D9E75" />
-      <Text
-        className="text-sm text-primary ml-2 flex-1"
-        numberOfLines={1}
+    <View className="flex-row items-center mt-2 pt-2 border-t border-gray-100">
+      <TouchableOpacity
+        onPress={() => Linking.openURL(file.public_url)}
+        className="flex-row items-center flex-1"
       >
-        {file.name}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
-function StandaloneFileRow({ file }: { file: PortalFile }) {
-  const isImage = (file.mime_type ?? "").startsWith("image/");
-  return (
-    <TouchableOpacity
-      onPress={() => Linking.openURL(file.public_url)}
-      className="flex-row items-center p-3"
-    >
-      <View className="w-10 h-10 rounded-lg bg-surface items-center justify-center mr-3 overflow-hidden">
-        {isImage ? (
-          <Image
-            source={{ uri: file.public_url }}
-            style={{ width: 40, height: 40 }}
-            resizeMode="cover"
-          />
-        ) : (
-          <Paperclip size={18} color="#1D9E75" />
-        )}
-      </View>
-      <View className="flex-1">
-        <Text className="text-sm font-medium text-gray-900" numberOfLines={1}>
+        <Paperclip size={14} color="#1D9E75" />
+        <Text
+          className="text-sm text-primary ml-2 flex-1"
+          numberOfLines={1}
+        >
           {file.name}
         </Text>
-        <Text className="text-xs text-gray-500 mt-0.5">
-          {formatDate(file.created_at)}
-        </Text>
-      </View>
-    </TouchableOpacity>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => downloadUrl(file.public_url, file.name)}
+        className="p-1 ml-2"
+        accessibilityLabel="Download"
+      >
+        <Download size={14} color="#6B6B68" />
+      </TouchableOpacity>
+    </View>
   );
 }
 
-function InvoiceRow({ invoice }: { invoice: PortalInvoice }) {
-  const symbol = currencySymbol(invoice.currency);
+function StandaloneFileRow({
+  file,
+  locale,
+}: {
+  file: PortalFile;
+  locale: string;
+}) {
+  const isImage = (file.mime_type ?? "").startsWith("image/");
   return (
-    <TouchableOpacity
-      onPress={() =>
-        invoice.stripe_payment_link_url
-          ? Linking.openURL(invoice.stripe_payment_link_url)
-          : null
-      }
-      disabled={!invoice.stripe_payment_link_url}
-      className="flex-row items-center p-3"
-    >
-      <View className="w-10 h-10 rounded-lg bg-surface items-center justify-center mr-3">
-        <FileText size={18} color="#1D9E75" />
-      </View>
-      <View className="flex-1">
-        <Text className="text-sm font-medium text-gray-900">
-          {invoice.invoice_number ?? "Invoice"}
-        </Text>
-        <Text className="text-xs text-gray-500 mt-0.5">
-          {symbol}
-          {Number(invoice.total).toFixed(2)} · {invoice.status}
-          {invoice.due_date ? ` · due ${invoice.due_date}` : ""}
-        </Text>
-      </View>
-      {invoice.stripe_payment_link_url && (
-        <ExternalLink size={16} color="#1D9E75" />
-      )}
-    </TouchableOpacity>
+    <View className="flex-row items-center p-3">
+      <TouchableOpacity
+        onPress={() => Linking.openURL(file.public_url)}
+        className="flex-row items-center flex-1"
+      >
+        <View className="w-10 h-10 rounded-lg bg-surface items-center justify-center mr-3 overflow-hidden">
+          {isImage ? (
+            <Image
+              source={{ uri: file.public_url }}
+              style={{ width: 40, height: 40 }}
+              resizeMode="cover"
+            />
+          ) : (
+            <Paperclip size={18} color="#1D9E75" />
+          )}
+        </View>
+        <View className="flex-1">
+          <Text className="text-sm font-medium text-gray-900" numberOfLines={1}>
+            {file.name}
+          </Text>
+          <Text className="text-xs text-gray-500 mt-0.5">
+            {formatDate(file.created_at, locale)}
+            {file.size_bytes ? ` · ${formatBytes(file.size_bytes)}` : ""}
+          </Text>
+        </View>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => downloadUrl(file.public_url, file.name)}
+        className="p-2 ml-2"
+        accessibilityLabel="Download"
+      >
+        <Download size={18} color="#1D9E75" />
+      </TouchableOpacity>
+    </View>
   );
 }
 
-function PortalMessageBubble({ message }: { message: PortalMessage }) {
+function InvoiceRow({
+  invoice,
+  token,
+  labels,
+}: {
+  invoice: PortalInvoice;
+  token: string | string[] | undefined;
+  labels: PortalLabels;
+}) {
+  const symbol = currencySymbol(invoice.currency);
+  const tokenStr = Array.isArray(token) ? token[0] : token;
+  const pdfUrl = tokenStr
+    ? apiUrl(
+        `/api/invoices/${invoice.id}/pdf?token=${encodeURIComponent(tokenStr)}`,
+      )
+    : null;
+  const showPay =
+    invoice.status !== "paid" && Boolean(invoice.stripe_payment_link_url);
+  const statusLabel =
+    (labels.invoiceStatus as any)[invoice.status] ?? invoice.status;
+  return (
+    <View className="p-3">
+      <View className="flex-row items-center">
+        <View className="w-10 h-10 rounded-lg bg-surface items-center justify-center mr-3">
+          <FileText size={18} color="#1D9E75" />
+        </View>
+        <View className="flex-1">
+          <Text className="text-sm font-medium text-gray-900">
+            {invoice.invoice_number ?? "Invoice"}
+          </Text>
+          <Text className="text-xs text-gray-500 mt-0.5">
+            {symbol}
+            {Number(invoice.total).toFixed(2)} · {statusLabel}
+            {invoice.due_date
+              ? ` · ${labels.due.replace("{date}", invoice.due_date)}`
+              : ""}
+          </Text>
+        </View>
+      </View>
+      <View className="flex-row gap-2 mt-3">
+        {pdfUrl && (
+          <TouchableOpacity
+            onPress={() => Linking.openURL(pdfUrl)}
+            className="flex-1 rounded-xl py-2 border border-gray-200 flex-row items-center justify-center"
+          >
+            <Download size={14} color="#1A1A1A" />
+            <Text className="text-sm text-gray-900 font-medium ml-1.5">
+              {labels.pdf}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {showPay && (
+          <TouchableOpacity
+            onPress={() => Linking.openURL(invoice.stripe_payment_link_url!)}
+            className="flex-1 rounded-xl py-2 bg-primary flex-row items-center justify-center"
+          >
+            <ExternalLink size={14} color="white" />
+            <Text className="text-sm text-white font-semibold ml-1.5">
+              {labels.payNow}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function PortalMessageBubble({
+  message,
+  labels,
+  locale,
+}: {
+  message: PortalMessage;
+  labels: PortalLabels;
+  locale: string;
+}) {
   const isClient = message.sender_type === "client";
   return (
     <View
@@ -448,7 +539,7 @@ function PortalMessageBubble({ message }: { message: PortalMessage }) {
       style={{ alignItems: isClient ? "flex-end" : "flex-start" }}
     >
       <Text className="text-xs text-gray-400 mb-0.5 px-2">
-        {message.sender_name ?? (isClient ? "You" : "")}
+        {message.sender_name ?? (isClient ? labels.you : "")}
       </Text>
       <View
         className={`px-3 py-2 rounded-2xl ${
@@ -463,13 +554,19 @@ function PortalMessageBubble({ message }: { message: PortalMessage }) {
         </Text>
       </View>
       <Text className="text-xs text-gray-400 mt-0.5 px-2">
-        {formatDate(message.created_at)}
+        {formatDate(message.created_at, locale)}
       </Text>
     </View>
   );
 }
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({
+  status,
+  labels,
+}: {
+  status: string;
+  labels: PortalLabels;
+}) {
   const color =
     status === "active"
       ? "#1D9E75"
@@ -478,30 +575,38 @@ function StatusBadge({ status }: { status: string }) {
         : status === "completed"
           ? "#3B82F6"
           : "#9B9B97";
+  const label = (labels.status as any)[status] ?? status;
   return (
     <View
       className="px-2 py-0.5 rounded-full"
       style={{ backgroundColor: `${color}22` }}
     >
-      <Text className="text-xs font-medium capitalize" style={{ color }}>
-        {status}
+      <Text className="text-xs font-medium" style={{ color }}>
+        {label}
       </Text>
     </View>
   );
 }
 
-function formatDate(iso: string): string {
+function formatDate(iso: string, locale: string = "en-US"): string {
   const d = new Date(iso);
   const now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  try {
+    if (sameDay) {
+      return new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(d);
+    }
+    return new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(d);
+  } catch {
+    return iso;
   }
-  return d.toLocaleDateString([], {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
 }
 
 function currencySymbol(code: string | null): string {
@@ -515,4 +620,28 @@ function currencySymbol(code: string | null): string {
     default:
       return "€";
   }
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// Cross-platform "download this URL". On web we anchor-click with a download
+// attribute so the browser saves the file. On native we just open the URL —
+// Safari / Chrome will handle the save UX.
+function downloadUrl(url: string, suggestedName?: string): void {
+  if (Platform.OS === "web" && typeof document !== "undefined") {
+    const a = document.createElement("a");
+    a.href = url;
+    if (suggestedName) a.download = suggestedName;
+    a.rel = "noopener";
+    a.target = "_blank";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return;
+  }
+  Linking.openURL(url).catch(() => {});
 }

@@ -1,5 +1,7 @@
 import Stripe from "stripe";
 import { supabaseAdmin } from "../../../lib/supabase-admin";
+import { sendExpoPush } from "../../../lib/push-server";
+import { sendEmail, emailLayout, escapeHtml } from "../../../lib/email";
 
 const stripeSecret = process.env.STRIPE_SECRET_KEY;
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -45,6 +47,13 @@ export async function POST(request: Request) {
   try {
     if (event.type === "checkout.session.completed") {
       await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+    } else if (event.type === "account.updated") {
+      await handleAccountUpdated(event.data.object as Stripe.Account);
+    } else if (
+      event.type === "charge.refunded" ||
+      event.type === "charge.refund.updated"
+    ) {
+      await handleChargeRefunded(event.data.object as Stripe.Charge);
     }
     // Other event types are logged but acknowledged so Stripe stops retrying.
   } catch (e: any) {
@@ -56,6 +65,52 @@ export async function POST(request: Request) {
   }
 
   return Response.json({ received: true });
+}
+
+// account.updated arrives whenever a connected freelancer's Stripe account
+// changes state — most importantly, when they complete Express onboarding and
+// charges_enabled flips true. Mirror that into our users row so the rest of
+// the app gates correctly without needing an /api/stripe/account-status poll.
+async function handleAccountUpdated(account: Stripe.Account) {
+  const accountId = account.id;
+  const chargesEnabled = Boolean(account.charges_enabled);
+  const { error } = await supabaseAdmin
+    .from("users")
+    .update({ stripe_charges_enabled: chargesEnabled })
+    .eq("stripe_account_id", accountId);
+  if (error) {
+    console.warn(
+      "[stripe-webhook] account.updated db update failed",
+      accountId,
+      error.message,
+    );
+  }
+}
+
+// When a charge is refunded, flip the matching invoice back from "paid" to
+// "cancelled". We match via payment_intent_id which we stored at payment time.
+async function handleChargeRefunded(charge: Stripe.Charge) {
+  if (!charge.refunded && (charge.amount_refunded ?? 0) === 0) return;
+  const paymentIntentId =
+    typeof charge.payment_intent === "string"
+      ? charge.payment_intent
+      : charge.payment_intent?.id;
+  if (!paymentIntentId) return;
+  const { error } = await supabaseAdmin
+    .from("invoices")
+    .update({
+      status: "cancelled",
+      paid_at: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("stripe_payment_intent_id", paymentIntentId);
+  if (error) {
+    console.warn(
+      "[stripe-webhook] refund flip failed",
+      paymentIntentId,
+      error.message,
+    );
+  }
 }
 
 async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
@@ -81,7 +136,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
-      "id, status, invoice_number, total, currency, user_id, clients(name), users(expo_push_token)",
+      "id, status, invoice_number, total, currency, user_id, client_id, clients(name), users(email, full_name, business_name, expo_push_token)",
     )
     .eq("stripe_payment_link_id", paymentLinkId)
     .single();
@@ -118,28 +173,100 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
     throw new Error(`Could not flip invoice ${invoice.id} to paid: ${updateErr.message}`);
   }
 
-  // Notify the freelancer. Best-effort — don't fail the webhook if push fails.
-  const pushToken = (invoice as any)?.users?.expo_push_token as
-    | string
-    | undefined;
+  // Notify the freelancer (push + email). Notify the client with a receipt.
+  // All best-effort — don't fail the webhook on any of these.
+  const owner = (invoice as any)?.users as
+    | {
+        email: string | null;
+        full_name: string | null;
+        business_name: string | null;
+        expo_push_token: string | null;
+      }
+    | null;
   const clientName = (invoice as any)?.clients?.name ?? "A client";
-  if (pushToken) {
-    try {
-      await fetch("https://exp.host/--/api/v2/push/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          to: pushToken,
-          title: "Invoice paid",
-          body: `${clientName} paid ${currencySymbol(invoice.currency)}${Number(invoice.total).toFixed(2)} (${invoice.invoice_number ?? "invoice"})`,
-          sound: "default",
-          data: { kind: "invoice_paid", invoiceId: invoice.id },
-        }),
-      });
-    } catch (e) {
-      console.warn("[stripe-webhook] push failed", e);
-    }
+  const amountStr = `${currencySymbol(invoice.currency)}${Number(invoice.total).toFixed(2)}`;
+  const invoiceRef = invoice.invoice_number ?? "invoice";
+
+  if (owner?.expo_push_token) {
+    await sendExpoPush({
+      to: owner.expo_push_token,
+      title: "Invoice paid",
+      body: `${clientName} paid ${amountStr} (${invoiceRef})`,
+      data: { kind: "invoice_paid", invoiceId: invoice.id },
+    });
   }
+
+  if (owner?.email) {
+    notifyFreelancerOfPayment({
+      to: owner.email,
+      userId: invoice.user_id,
+      invoiceId: invoice.id,
+      invoiceRef,
+      amountStr,
+      clientName,
+    }).catch((e) => console.warn("[stripe-webhook] freelancer email failed", e));
+  }
+
+  // Receipt email to the client.
+  notifyClientReceipt(invoice.client_id, invoice.id).catch((e) =>
+    console.warn("[stripe-webhook] client receipt failed", e),
+  );
+}
+
+async function notifyFreelancerOfPayment(args: {
+  to: string;
+  userId: string;
+  invoiceId: string;
+  invoiceRef: string;
+  amountStr: string;
+  clientName: string;
+}): Promise<void> {
+  const appUrl =
+    process.env.EXPO_PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    "https://relay.app";
+  const invoiceUrl = `${appUrl.replace(/\/$/, "")}/invoices/${args.invoiceId}`;
+
+  const subject = `${args.amountStr} just landed`;
+  const html = emailLayout({
+    preview: `${args.clientName} paid ${args.invoiceRef}`,
+    body: `
+      <h2 style="margin:0 0 8px;font-size:24px;color:#1D9E75;">🎉 ${escapeHtml(args.amountStr)} just landed</h2>
+      <p style="margin:0;font-size:15px;line-height:1.6;color:#1A1A1A;">
+        ${escapeHtml(args.clientName)} just paid invoice <strong>${escapeHtml(args.invoiceRef)}</strong>.
+        Stripe will deposit the funds to your bank in 2–7 business days.
+      </p>
+    `,
+    cta: { label: "View invoice", url: invoiceUrl },
+  });
+  await sendEmail({
+    to: args.to,
+    subject,
+    html,
+    text: `${args.clientName} paid ${args.invoiceRef} (${args.amountStr}). View: ${invoiceUrl}`,
+    userId: args.userId,
+    template: "freelancer_invoice_paid",
+    relatedId: args.invoiceId,
+  });
+}
+
+async function notifyClientReceipt(
+  clientId: string,
+  invoiceId: string,
+): Promise<void> {
+  const base =
+    process.env.EXPO_PUBLIC_APP_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null) ||
+    "http://localhost:8081";
+  await fetch(`${base.replace(/\/$/, "")}/api/notify-client`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      clientId,
+      kind: "invoice_paid_receipt",
+      refId: invoiceId,
+    }),
+  });
 }
 
 function currencySymbol(code: string | null | undefined): string {

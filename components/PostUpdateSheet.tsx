@@ -14,6 +14,7 @@ import {
 import * as DocumentPicker from "expo-document-picker";
 import { Paperclip, X } from "lucide-react-native";
 import { supabase } from "../lib/supabase";
+import { apiUrl } from "../lib/api";
 
 type PickedFile = {
   uri: string;
@@ -118,6 +119,14 @@ export default function PostUpdateSheet({
           mime_type: file.mimeType,
         });
         if (fileErr) throw fileErr;
+      }
+
+      // Fire-and-forget: notify the client by email if this update is visible
+      // to them. Best-effort — a notification failure shouldn't block the post.
+      if (visibleToClient) {
+        notifyClientOfUpdate(projectId, updateRow.id).catch((e) =>
+          console.warn("[post-update] notify failed", e),
+        );
       }
 
       reset();
@@ -236,4 +245,25 @@ export default function PostUpdateSheet({
 async function fetchAsBlob(uri: string): Promise<Blob> {
   const response = await fetch(uri);
   return response.blob();
+}
+
+async function notifyClientOfUpdate(
+  projectId: string,
+  updateId: string,
+): Promise<void> {
+  const { data: project } = await supabase
+    .from("projects")
+    .select("client_id")
+    .eq("id", projectId)
+    .single();
+  if (!project?.client_id) return;
+  await fetch(apiUrl("/api/notify-client"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      clientId: project.client_id,
+      kind: "new_update",
+      refId: updateId,
+    }),
+  });
 }

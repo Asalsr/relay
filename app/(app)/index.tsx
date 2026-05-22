@@ -11,6 +11,10 @@ import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { supabase } from "../../lib/supabase";
 import { Plus, Sparkles, CreditCard } from "lucide-react-native";
+import OnboardingChecklist, {
+  EMPTY_ONBOARDING,
+  type OnboardingState,
+} from "../../components/OnboardingChecklist";
 
 interface RecentUpdate {
   id: string;
@@ -26,6 +30,9 @@ interface DashboardData {
   recentUpdates: RecentUpdate[];
   pendingSummaries: number;
   stripeConnected: boolean;
+  totalUpdates: number;
+  onboarding: OnboardingState;
+  userId: string | null;
 }
 
 export default function DashboardScreen() {
@@ -37,6 +44,9 @@ export default function DashboardScreen() {
     recentUpdates: [],
     pendingSummaries: 0,
     stripeConnected: false,
+    totalUpdates: 0,
+    onboarding: EMPTY_ONBOARDING,
+    userId: null,
   });
   const [refreshing, setRefreshing] = useState(false);
   const [userName, setUserName] = useState("");
@@ -80,7 +90,9 @@ export default function DashboardScreen() {
         .limit(5),
       supabase
         .from("users")
-        .select("full_name, stripe_account_id, stripe_charges_enabled")
+        .select(
+          "full_name, stripe_account_id, stripe_charges_enabled, onboarding_steps",
+        )
         .eq("id", user.id)
         .single(),
       supabase
@@ -98,6 +110,8 @@ export default function DashboardScreen() {
     setUserName(
       profileRes.data?.full_name || user.email?.split("@")[0] || "there",
     );
+
+    const savedOnboarding = (profileRes.data?.onboarding_steps ?? {}) as Partial<OnboardingState>;
     setData({
       activeProjects: projectsRes.count || 0,
       totalClients: clientsRes.count || 0,
@@ -107,6 +121,9 @@ export default function DashboardScreen() {
       stripeConnected:
         !!profileRes.data?.stripe_account_id &&
         !!profileRes.data?.stripe_charges_enabled,
+      totalUpdates: (updatesRes.data || []).length,
+      onboarding: { ...EMPTY_ONBOARDING, ...savedOnboarding },
+      userId: user.id,
     });
   }
 
@@ -136,6 +153,16 @@ export default function DashboardScreen() {
         <Text className="text-base text-gray-500 mb-6">
           {t("dashboard.overview")}
         </Text>
+
+        {data.userId && (
+          <OnboardingChecklist
+            userId={data.userId}
+            state={data.onboarding}
+            hasAnyClient={data.totalClients > 0}
+            hasAnyUpdate={data.totalUpdates > 0}
+            onChanged={loadData}
+          />
+        )}
 
         {!data.stripeConnected && (
           <TouchableOpacity

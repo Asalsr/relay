@@ -1,6 +1,26 @@
 import Stripe from "stripe";
 import { supabaseAdmin } from "../../../../lib/supabase-admin";
 
+async function notifyClient(clientId: string, invoiceId: string): Promise<void> {
+  // Call the notify-client endpoint server-to-server. We construct an absolute
+  // URL because Expo Router server routes don't share a base URL with the
+  // serverless function runtime. EXPO_PUBLIC_APP_URL is set in prod;
+  // VERCEL_URL covers Vercel preview environments.
+  const base =
+    process.env.EXPO_PUBLIC_APP_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null) ||
+    "http://localhost:8081";
+  await fetch(`${base.replace(/\/$/, "")}/api/notify-client`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      clientId,
+      kind: "new_invoice",
+      refId: invoiceId,
+    }),
+  });
+}
+
 const stripeSecret = process.env.STRIPE_SECRET_KEY;
 
 type LineItem = {
@@ -26,7 +46,7 @@ export async function POST(
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")
     .select(
-      "id, user_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, users(stripe_account_id, stripe_charges_enabled)",
+      "id, user_id, client_id, invoice_number, line_items, tax_amount, currency, status, stripe_payment_link_url, users(stripe_account_id, stripe_charges_enabled)",
     )
     .eq("id", id)
     .single();
@@ -147,6 +167,11 @@ export async function POST(
         { status: 500 },
       );
     }
+
+    // Fire-and-forget: email the client that an invoice is waiting. Best-effort.
+    notifyClient(invoice.client_id, invoice.id).catch((e) =>
+      console.warn("[payment-link] notify failed", e),
+    );
 
     return Response.json({ url: paymentLink.url, reused: false });
   } catch (e: any) {
