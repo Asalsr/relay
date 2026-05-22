@@ -10,7 +10,15 @@ import {
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { supabase } from "../../lib/supabase";
-import { Plus, Sparkles, CreditCard, FileSignature, Repeat, Receipt } from "lucide-react-native";
+import {
+  Plus,
+  Sparkles,
+  CreditCard,
+  FileSignature,
+  Repeat,
+  Receipt,
+  BarChart3,
+} from "lucide-react-native";
 import OnboardingChecklist, {
   EMPTY_ONBOARDING,
   type OnboardingState,
@@ -233,10 +241,11 @@ export default function DashboardScreen() {
             </Text>
           </TouchableOpacity>
         </View>
-        <View className="flex-row gap-3 mb-8">
+        <View className="flex-row flex-wrap gap-3 mb-8">
           <TouchableOpacity
             onPress={() => router.push("/(app)/estimates" as any)}
-            className="flex-1 bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            className="bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            style={{ flexGrow: 1, flexBasis: "47%" }}
           >
             <FileSignature size={16} color="#1D9E75" />
             <Text className="text-gray-700 font-medium text-sm">
@@ -245,7 +254,8 @@ export default function DashboardScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.push("/(app)/recurring" as any)}
-            className="flex-1 bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            className="bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            style={{ flexGrow: 1, flexBasis: "47%" }}
           >
             <Repeat size={16} color="#1D9E75" />
             <Text className="text-gray-700 font-medium text-sm">
@@ -254,11 +264,22 @@ export default function DashboardScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.push("/(app)/expenses" as any)}
-            className="flex-1 bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            className="bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            style={{ flexGrow: 1, flexBasis: "47%" }}
           >
             <Receipt size={16} color="#1D9E75" />
             <Text className="text-gray-700 font-medium text-sm">
               Expenses
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/reports" as any)}
+            className="bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            style={{ flexGrow: 1, flexBasis: "47%" }}
+          >
+            <BarChart3 size={16} color="#1D9E75" />
+            <Text className="text-gray-700 font-medium text-sm">
+              Reports
             </Text>
           </TouchableOpacity>
         </View>
