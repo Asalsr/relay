@@ -36,6 +36,10 @@ export default function NewProjectScreen() {
   const [currency, setCurrency] = useState("EUR");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [billingType, setBillingType] = useState<"fixed" | "hourly" | "retainer">(
+    "fixed",
+  );
+  const [hourlyRate, setHourlyRate] = useState("");
   const [loadingClients, setLoadingClients] = useState(true);
   const [saving, setSaving] = useState(false);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
@@ -88,6 +92,11 @@ export default function NewProjectScreen() {
         start_date: startDate || null,
         end_date: endDate || null,
         status: "active",
+        billing_type: billingType,
+        hourly_rate:
+          billingType === "hourly" && hourlyRate
+            ? parseFloat(hourlyRate)
+            : null,
       })
       .select("id")
       .single();
@@ -169,18 +178,65 @@ export default function NewProjectScreen() {
           />
         </Field>
 
-        <View className="flex-row gap-3">
-          <View className="flex-[2]">
-            <Field label="Budget">
-              <TextInput
-                className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
-                placeholder="0.00"
-                value={budget}
-                onChangeText={(t) => setBudget(t.replace(/[^0-9.]/g, ""))}
-                keyboardType="decimal-pad"
-              />
-            </Field>
+        <Field label="Billing">
+          <View className="flex-row gap-2">
+            {(["fixed", "hourly", "retainer"] as const).map((t) => (
+              <TouchableOpacity
+                key={t}
+                onPress={() => setBillingType(t)}
+                className={`flex-1 rounded-xl py-2 border ${
+                  billingType === t
+                    ? "bg-primary border-primary"
+                    : "bg-white border-gray-100"
+                }`}
+              >
+                <Text
+                  className={`text-sm font-medium text-center capitalize ${
+                    billingType === t ? "text-white" : "text-gray-700"
+                  }`}
+                >
+                  {t}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
+          <Text className="text-xs text-gray-500 mt-2">
+            {billingType === "hourly"
+              ? "Time entries on this project use the hourly rate below."
+              : billingType === "retainer"
+                ? "Predictable cadence — use Recurring invoices to bill it."
+                : "Single agreed total. Use the budget field below."}
+          </Text>
+        </Field>
+
+        <View className="flex-row gap-3">
+          {billingType === "hourly" ? (
+            <View className="flex-[2]">
+              <Field label="Hourly rate">
+                <TextInput
+                  className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+                  placeholder="0.00"
+                  value={hourlyRate}
+                  onChangeText={(t) =>
+                    setHourlyRate(t.replace(/[^0-9.]/g, ""))
+                  }
+                  keyboardType="decimal-pad"
+                />
+              </Field>
+            </View>
+          ) : (
+            <View className="flex-[2]">
+              <Field label="Budget">
+                <TextInput
+                  className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+                  placeholder="0.00"
+                  value={budget}
+                  onChangeText={(t) => setBudget(t.replace(/[^0-9.]/g, ""))}
+                  keyboardType="decimal-pad"
+                />
+              </Field>
+            </View>
+          )}
           <View className="flex-1">
             <Field label="Currency">
               <CurrencyPicker value={currency} onChange={setCurrency} />

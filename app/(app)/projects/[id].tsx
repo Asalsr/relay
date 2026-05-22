@@ -16,9 +16,11 @@ import PostUpdateSheet from "../../../components/PostUpdateSheet";
 import FilesList from "../../../components/FilesList";
 import MessagesThread from "../../../components/MessagesThread";
 import MilestoneTracker from "../../../components/MilestoneTracker";
+import TimeTracker from "../../../components/TimeTracker";
 
 type Project = {
   id: string;
+  user_id: string;
   title: string;
   description: string | null;
   status: string;
@@ -26,6 +28,8 @@ type Project = {
   currency: string | null;
   start_date: string | null;
   end_date: string | null;
+  hourly_rate: number | null;
+  billing_type: string | null;
   client_id: string;
   clients: {
     id: string;
@@ -35,7 +39,7 @@ type Project = {
   } | null;
 };
 
-const TABS = ["Updates", "Files", "Messages", "Info"] as const;
+const TABS = ["Updates", "Files", "Time", "Messages", "Info"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function ProjectDetailScreen() {
@@ -50,7 +54,7 @@ export default function ProjectDetailScreen() {
     const { data, error } = await supabase
       .from("projects")
       .select(
-        "id, title, description, status, budget, currency, start_date, end_date, client_id, clients(id, name, email, avatar_color)",
+        "id, user_id, title, description, status, budget, currency, start_date, end_date, hourly_rate, billing_type, client_id, clients(id, name, email, avatar_color)",
       )
       .eq("id", id)
       .single();
@@ -175,6 +179,17 @@ export default function ProjectDetailScreen() {
           <FilesList
             projectId={project.id}
             onUploadPress={() => setPostSheetOpen(true)}
+          />
+        )}
+        {activeTab === "Time" && (
+          <TimeTracker
+            project={{
+              id: project.id,
+              user_id: project.user_id,
+              hourly_rate: project.hourly_rate,
+              currency: project.currency,
+              billing_type: project.billing_type,
+            }}
           />
         )}
         {activeTab === "Messages" && <MessagesThread projectId={project.id} />}
