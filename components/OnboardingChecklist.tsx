@@ -19,7 +19,17 @@ import {
 } from "lucide-react-native";
 import { supabase } from "../lib/supabase";
 import { apiUrl } from "../lib/api";
+import { portalShareUrl } from "../lib/portal-url";
 import { copyToClipboard } from "../lib/clipboard";
+
+async function loadCustomDomain(userId: string): Promise<string | null> {
+  const { data } = await supabase
+    .from("users")
+    .select("portal_custom_domain")
+    .eq("id", userId)
+    .maybeSingle();
+  return data?.portal_custom_domain ?? null;
+}
 
 export type OnboardingState = {
   firstClient: boolean;
@@ -127,7 +137,8 @@ export default function OnboardingChecklist({
       );
       return;
     }
-    const url = `${apiUrl(`/portal/${client.portal_token}`)}`;
+    const customDomain = await loadCustomDomain(userId);
+    const url = portalShareUrl(client.portal_token, customDomain);
 
     // Also stamp the step as done so the checklist updates.
     await saveStep("viewedPortal", true);
@@ -153,7 +164,8 @@ export default function OnboardingChecklist({
       Alert.alert(t("onboarding.step1"), t("onboarding.noClientYet"));
       return;
     }
-    const url = `${apiUrl(`/portal/${client.portal_token}`)}`;
+    const customDomain = await loadCustomDomain(userId);
+    const url = portalShareUrl(client.portal_token, customDomain);
     const ok = await copyToClipboard(url);
     Alert.alert(ok ? t("onboarding.portalCopied") : "Portal link", url);
     await saveStep("viewedPortal", true);

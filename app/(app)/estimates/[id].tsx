@@ -27,6 +27,7 @@ import {
 } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import { apiUrl } from "../../../lib/api";
+import { portalShareUrl } from "../../../lib/portal-url";
 import { copyToClipboard } from "../../../lib/clipboard";
 
 type Estimate = {
@@ -67,6 +68,7 @@ export default function EstimateDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [customDomain, setCustomDomain] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -79,6 +81,18 @@ export default function EstimateDetailScreen() {
       .single();
     if (error) console.error("[EstimateDetail] load failed", error);
     setEst((data as unknown as Estimate) ?? null);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      const { data: u } = await supabase
+        .from("users")
+        .select("portal_custom_domain")
+        .eq("id", user.id)
+        .maybeSingle();
+      setCustomDomain(u?.portal_custom_domain ?? null);
+    }
     setLoading(false);
   }, [id]);
 
@@ -124,7 +138,7 @@ export default function EstimateDetailScreen() {
 
   async function handleCopyPortalLink() {
     if (!est?.clients?.portal_token) return;
-    const url = apiUrl(`/portal/${est.clients.portal_token}`);
+    const url = portalShareUrl(est.clients.portal_token, customDomain);
     const ok = await copyToClipboard(url);
     if (ok) Alert.alert("Copied", "Portal link copied to clipboard.");
     else Alert.alert("Portal link", url);
@@ -354,7 +368,7 @@ export default function EstimateDetailScreen() {
                 Portal link
               </Text>
               <Text className="text-sm text-primary mb-3" numberOfLines={1}>
-                {apiUrl(`/portal/${est.clients.portal_token}`)}
+                {portalShareUrl(est.clients.portal_token!, customDomain)}
               </Text>
               <View className="flex-row gap-2">
                 <TouchableOpacity
@@ -369,7 +383,7 @@ export default function EstimateDetailScreen() {
                 <TouchableOpacity
                   onPress={() =>
                     Linking.openURL(
-                      apiUrl(`/portal/${est.clients!.portal_token}`),
+                      portalShareUrl(est.clients!.portal_token!, customDomain),
                     )
                   }
                   className="flex-1 border border-primary rounded-xl py-2.5 flex-row items-center justify-center"

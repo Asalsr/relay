@@ -27,11 +27,13 @@ import {
   Upload,
   Download,
   ShieldAlert,
+  Globe,
 } from "lucide-react-native";
 import { supabase } from "../../../lib/supabase";
 import { setLanguage, SUPPORTED_LANGUAGES, type SupportedLanguage } from "../../../lib/i18n";
 import { clearPushToken } from "../../../lib/push";
 import { apiUrl } from "../../../lib/api";
+import { isValidPortalDomain } from "../../../lib/portal-url";
 
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: "English",
@@ -61,6 +63,7 @@ type Business = {
   logoUrl: string | null;
   logoPath: string | null;
   brandColor: string | null;
+  customDomain: string | null;
 };
 
 const BRAND_COLOR_PRESETS = [
@@ -100,6 +103,9 @@ export default function SettingsScreen() {
   const [stripeTaxEnabled, setStripeTaxEnabled] = useState(false);
   const [togglingStripeTax, setTogglingStripeTax] = useState(false);
 
+  const [customDomainDraft, setCustomDomainDraft] = useState("");
+  const [savingDomain, setSavingDomain] = useState(false);
+
   const loadProfile = useCallback(async () => {
     setProfileLoading(true);
     const {
@@ -113,7 +119,7 @@ export default function SettingsScreen() {
     const { data } = await supabase
       .from("users")
       .select(
-        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path, brand_color, stripe_tax_enabled",
+        "email, full_name, plan, business_name, business_address, business_tax_id, business_logo_url, business_logo_path, brand_color, portal_custom_domain, stripe_tax_enabled",
       )
       .eq("id", user.id)
       .single();
@@ -132,11 +138,13 @@ export default function SettingsScreen() {
       logoUrl: data?.business_logo_url ?? null,
       logoPath: data?.business_logo_path ?? null,
       brandColor: data?.brand_color ?? null,
+      customDomain: data?.portal_custom_domain ?? null,
     };
     setBusiness(b);
     setBusinessNameDraft(b.name);
     setAddressDraft(b.address);
     setTaxIdDraft(b.taxId);
+    setCustomDomainDraft(b.customDomain ?? "");
     setStripeTaxEnabled(Boolean(data?.stripe_tax_enabled));
 
     // Look for demo data so we can show "Remove demo data" if present.
@@ -281,6 +289,38 @@ export default function SettingsScreen() {
       return;
     }
     setBusiness({ ...business, brandColor: next });
+  }
+
+  async function saveCustomDomain() {
+    if (!business) return;
+    const raw = customDomainDraft.trim();
+    const next = raw.length === 0
+      ? null
+      : raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
+    if ((next ?? null) === (business.customDomain ?? null)) return;
+    if (next && !isValidPortalDomain(next)) {
+      crossAlert(
+        "Invalid domain",
+        "Enter a hostname like portal.yourstudio.com (no https://, no path).",
+      );
+      return;
+    }
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    setSavingDomain(true);
+    const { error } = await supabase
+      .from("users")
+      .update({ portal_custom_domain: next })
+      .eq("id", user.id);
+    setSavingDomain(false);
+    if (error) {
+      crossAlert(t("common.error"), error.message);
+      return;
+    }
+    setBusiness({ ...business, customDomain: next });
+    setCustomDomainDraft(next ?? "");
   }
 
   async function handlePickLogo() {
@@ -785,6 +825,54 @@ export default function SettingsScreen() {
                 );
               })}
             </View>
+
+            {/* Custom portal domain (Studio upgrade hook) */}
+            <View className="h-px bg-gray-100 my-4" />
+            <View className="flex-row items-center mb-1">
+              <Globe size={14} color="#9B9B97" />
+              <Text className="ml-1.5 text-xs text-gray-400">
+                Custom portal domain
+              </Text>
+            </View>
+            <Text className="text-xs text-gray-500 mb-2">
+              Serve client portals from your own domain (e.g.
+              portal.yourstudio.com) instead of relay.app. Leave empty to use
+              the default.
+            </Text>
+            <View className="flex-row items-center">
+              <TextInput
+                className="flex-1 bg-gray-50 rounded-lg px-3 py-2 text-base text-gray-900"
+                value={customDomainDraft}
+                onChangeText={setCustomDomainDraft}
+                onBlur={saveCustomDomain}
+                placeholder="portal.yourstudio.com"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="done"
+              />
+              {savingDomain && (
+                <ActivityIndicator color="#1D9E75" style={{ marginLeft: 8 }} />
+              )}
+            </View>
+            {business.customDomain && (
+              <View className="mt-2 bg-gray-50 rounded-lg p-3">
+                <Text className="text-xs font-medium text-gray-700 mb-1">
+                  DNS setup
+                </Text>
+                <Text className="text-xs text-gray-500">
+                  Add a CNAME record at your DNS provider:
+                </Text>
+                <Text className="text-xs text-gray-900 mt-1 font-mono">
+                  {business.customDomain}  →  cname.vercel-dns.com
+                </Text>
+                <Text className="text-xs text-gray-500 mt-2">
+                  Then email hello@relay.app so we can finish provisioning on
+                  our side. Until then, your portal links will use the
+                  default domain.
+                </Text>
+              </View>
+            )}
           </>
         )}
       </View>

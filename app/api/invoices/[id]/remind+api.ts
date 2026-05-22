@@ -85,7 +85,7 @@ export async function POST(
     .from("invoices")
     .select(
       `id, user_id, invoice_number, total, currency, status, reminder_log,
-       users(email, full_name, business_name),
+       users(email, full_name, business_name, portal_custom_domain),
        clients(name, email, language, portal_token)`,
     )
     .eq("id", id)
@@ -120,6 +120,7 @@ export async function POST(
     email: string | null;
     full_name: string | null;
     business_name: string | null;
+    portal_custom_domain: string | null;
   } | null;
   const business =
     owner?.business_name ||
@@ -143,8 +144,13 @@ export async function POST(
     process.env.EXPO_PUBLIC_APP_URL ||
     process.env.APP_URL ||
     "https://relay.app";
+  const portalHost = owner?.portal_custom_domain
+    ? `https://${owner.portal_custom_domain
+        .replace(/^https?:\/\//i, "")
+        .replace(/\/+$/, "")}`
+    : appUrl.replace(/\/$/, "");
   const portalUrl = client.portal_token
-    ? `${appUrl.replace(/\/$/, "")}/portal/${client.portal_token}`
+    ? `${portalHost}/portal/${client.portal_token}`
     : appUrl;
 
   const subject = render(SUBJECTS[lang] ?? SUBJECTS.en, { ref, business });

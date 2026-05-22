@@ -148,7 +148,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const { data: businessRow } = await supabaseAdmin
     .from("users")
-    .select("email, full_name, business_name")
+    .select("email, full_name, business_name, portal_custom_domain")
     .eq("id", client.user_id)
     .single();
 
@@ -163,7 +163,12 @@ export async function POST(request: Request): Promise<Response> {
     process.env.EXPO_PUBLIC_APP_URL ||
     process.env.APP_URL ||
     "https://relay.app";
-  const portalUrl = `${appUrl.replace(/\/$/, "")}/portal/${client.portal_token}`;
+  const portalHost = businessRow?.portal_custom_domain
+    ? `https://${businessRow.portal_custom_domain
+        .replace(/^https?:\/\//i, "")
+        .replace(/\/+$/, "")}`
+    : appUrl.replace(/\/$/, "");
+  const portalUrl = `${portalHost}/portal/${client.portal_token}`;
 
   // For invoice-related emails, fetch invoice for amount/number.
   let amountStr = "";
