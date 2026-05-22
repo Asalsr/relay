@@ -69,6 +69,7 @@ export default function AppLayout() {
       <Tabs.Screen name="projects" options={{ href: null, headerShown: false }} />
       <Tabs.Screen name="summaries" options={{ href: null, headerShown: false }} />
       <Tabs.Screen name="estimates" options={{ href: null, headerShown: false }} />
+      <Tabs.Screen name="recurring" options={{ href: null, headerShown: false }} />
     </Tabs>
   );
 }

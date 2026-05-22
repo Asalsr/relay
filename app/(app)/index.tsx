@@ -10,7 +10,7 @@ import {
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { supabase } from "../../lib/supabase";
-import { Plus, Sparkles, CreditCard } from "lucide-react-native";
+import { Plus, Sparkles, CreditCard, FileSignature, Repeat } from "lucide-react-native";
 import OnboardingChecklist, {
   EMPTY_ONBOARDING,
   type OnboardingState,
@@ -215,7 +215,7 @@ export default function DashboardScreen() {
           </TouchableOpacity>
         </View>
 
-        <View className="flex-row gap-3 mb-8">
+        <View className="flex-row gap-3 mb-3">
           <TouchableOpacity
             onPress={() => router.push("/(app)/clients/new")}
             className="flex-1 bg-primary rounded-xl py-3 flex-row items-center justify-center gap-2"
@@ -230,6 +230,26 @@ export default function DashboardScreen() {
             <Plus size={16} color="#1D9E75" />
             <Text className="text-primary font-semibold text-sm">
               {t("dashboard.newInvoice")}
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <View className="flex-row gap-3 mb-8">
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/estimates" as any)}
+            className="flex-1 bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+          >
+            <FileSignature size={16} color="#1D9E75" />
+            <Text className="text-gray-700 font-medium text-sm">
+              Estimates
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/recurring" as any)}
+            className="flex-1 bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+          >
+            <Repeat size={16} color="#1D9E75" />
+            <Text className="text-gray-700 font-medium text-sm">
+              Recurring
             </Text>
           </TouchableOpacity>
         </View>
