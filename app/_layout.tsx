@@ -93,7 +93,8 @@ export default function RootLayout() {
   useEffect(() => {
     if (session === undefined) return;
     const inAuthGroup = segments[0] === "(auth)";
-    const inPublicGroup = segments[0] === "portal";
+    const inPublicGroup =
+      segments[0] === "portal" || segments[0] === "form";
     if (inPublicGroup) return;
     if (!session && !inAuthGroup) {
       router.replace("/(auth)/login");
@@ -102,7 +103,8 @@ export default function RootLayout() {
     }
   }, [session, segments]);
 
-  const inPublicGroup = segments[0] === "portal";
+  const inPublicGroup =
+    segments[0] === "portal" || segments[0] === "form";
   if (!i18nReady && !inPublicGroup) {
     return null;
   }

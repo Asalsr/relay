@@ -74,6 +74,7 @@ export default function AppLayout() {
       <Tabs.Screen name="reports" options={{ href: null, headerShown: false }} />
       <Tabs.Screen name="contracts" options={{ href: null, headerShown: false }} />
       <Tabs.Screen name="proposals" options={{ href: null, headerShown: false }} />
+      <Tabs.Screen name="forms" options={{ href: null, headerShown: false }} />
     </Tabs>
   );
 }
