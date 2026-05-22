@@ -18,6 +18,7 @@ type Client = {
   company: string | null;
   email: string | null;
   avatar_color: string | null;
+  tags: string[] | null;
 };
 
 export default function ClientsScreen() {
@@ -25,11 +26,12 @@ export default function ClientsScreen() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("clients")
-      .select("id, name, company, email, avatar_color")
+      .select("id, name, company, email, avatar_color, tags")
       .order("name", { ascending: true });
     if (error) {
       console.error("[ClientsScreen] load failed", error);
@@ -40,22 +42,34 @@ export default function ClientsScreen() {
     setLoading(false);
   }, []);
 
+  // All unique tags across the user's clients, sorted by frequency.
+  const tagCounts = clients.reduce((acc, c) => {
+    for (const t of c.tags ?? []) acc.set(t, (acc.get(t) ?? 0) + 1);
+    return acc;
+  }, new Map<string, number>());
+  const allTags = Array.from(tagCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([t]) => t);
+
   useFocusEffect(
     useCallback(() => {
       load();
     }, [load]),
   );
 
-  const filtered = search.trim()
-    ? clients.filter((c) => {
-        const q = search.toLowerCase();
-        return (
-          c.name.toLowerCase().includes(q) ||
-          (c.company ?? "").toLowerCase().includes(q) ||
-          (c.email ?? "").toLowerCase().includes(q)
-        );
-      })
-    : clients;
+  const filtered = clients.filter((c) => {
+    if (activeTag && !(c.tags ?? []).includes(activeTag)) return false;
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.company ?? "").toLowerCase().includes(q) ||
+        (c.email ?? "").toLowerCase().includes(q) ||
+        (c.tags ?? []).some((t) => t.includes(q))
+      );
+    }
+    return true;
+  });
 
   return (
     <View className="flex-1 bg-surface">
@@ -73,6 +87,51 @@ export default function ClientsScreen() {
               autoCorrect={false}
             />
           </View>
+          {allTags.length > 0 && (
+            <View className="flex-row flex-wrap gap-2 mt-3">
+              <TouchableOpacity
+                onPress={() => setActiveTag(null)}
+                className={`px-3 py-1 rounded-full ${
+                  !activeTag ? "bg-primary" : "bg-white border border-gray-100"
+                }`}
+              >
+                <Text
+                  className={`text-xs font-medium ${
+                    !activeTag ? "text-white" : "text-gray-700"
+                  }`}
+                >
+                  All
+                </Text>
+              </TouchableOpacity>
+              {allTags.map((tag) => (
+                <TouchableOpacity
+                  key={tag}
+                  onPress={() => setActiveTag(tag === activeTag ? null : tag)}
+                  className={`px-3 py-1 rounded-full ${
+                    activeTag === tag
+                      ? "bg-primary"
+                      : "bg-white border border-gray-100"
+                  }`}
+                >
+                  <Text
+                    className={`text-xs font-medium ${
+                      activeTag === tag ? "text-white" : "text-gray-700"
+                    }`}
+                  >
+                    {tag}
+                    <Text
+                      className={
+                        activeTag === tag ? "text-white/70" : "text-gray-400"
+                      }
+                    >
+                      {" "}
+                      · {tagCounts.get(tag)}
+                    </Text>
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
       )}
 
@@ -134,6 +193,18 @@ function ClientRow({ client }: { client: Client }) {
           <Text className="text-sm text-gray-500 mt-0.5" numberOfLines={1}>
             {client.company || client.email}
           </Text>
+        )}
+        {client.tags && client.tags.length > 0 && (
+          <View className="flex-row flex-wrap gap-1 mt-1.5">
+            {client.tags.slice(0, 3).map((t) => (
+              <View
+                key={t}
+                className="px-2 py-0.5 rounded-full bg-primary/10"
+              >
+                <Text className="text-xs text-primary font-medium">{t}</Text>
+              </View>
+            ))}
+          </View>
         )}
       </View>
     </TouchableOpacity>

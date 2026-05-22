@@ -31,7 +31,23 @@ export default function NewClientScreen() {
   const [notes, setNotes] = useState("");
   const [color, setColor] = useState(AVATAR_COLORS[0]);
   const [language, setLanguage] = useState<"en" | "it" | "sv" | "fa">("en");
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagDraft, setTagDraft] = useState("");
   const [saving, setSaving] = useState(false);
+
+  function addTagFromDraft() {
+    const cleaned = tagDraft
+      .trim()
+      .toLowerCase()
+      .replace(/[,\s]+$/, "");
+    if (!cleaned) return;
+    if (tags.includes(cleaned)) {
+      setTagDraft("");
+      return;
+    }
+    setTags((prev) => [...prev, cleaned]);
+    setTagDraft("");
+  }
 
   async function handleSave() {
     if (!name.trim()) {
@@ -58,6 +74,7 @@ export default function NewClientScreen() {
         notes: notes.trim() || null,
         avatar_color: color,
         language,
+        tags,
       })
       .select("id")
       .single();
@@ -132,6 +149,44 @@ export default function NewClientScreen() {
             multiline
             numberOfLines={4}
             style={{ minHeight: 96, textAlignVertical: "top" }}
+          />
+        </Field>
+
+        <Field label="Tags">
+          {tags.length > 0 && (
+            <View className="flex-row flex-wrap gap-2 mb-2">
+              {tags.map((tag) => (
+                <TouchableOpacity
+                  key={tag}
+                  onPress={() =>
+                    setTags((prev) => prev.filter((t) => t !== tag))
+                  }
+                  className="px-3 py-1 rounded-full bg-primary/10 flex-row items-center"
+                >
+                  <Text className="text-xs font-medium text-primary">
+                    {tag}
+                  </Text>
+                  <Text className="text-xs text-primary ml-1">×</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+          <TextInput
+            className="bg-white rounded-xl px-4 py-3 text-base text-gray-900 border border-gray-100"
+            placeholder="Add a tag (retainer, vip, remote…)"
+            value={tagDraft}
+            onChangeText={(v) => {
+              if (v.endsWith(",") || v.endsWith(" ")) {
+                setTagDraft(v);
+                setTimeout(addTagFromDraft, 0);
+              } else {
+                setTagDraft(v);
+              }
+            }}
+            onSubmitEditing={addTagFromDraft}
+            onBlur={addTagFromDraft}
+            autoCapitalize="none"
+            returnKeyType="done"
           />
         </Field>
 
