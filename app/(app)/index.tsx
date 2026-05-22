@@ -19,6 +19,7 @@ import {
   Receipt,
   BarChart3,
   ScrollText,
+  FileText,
 } from "lucide-react-native";
 import OnboardingChecklist, {
   EMPTY_ONBOARDING,
@@ -291,6 +292,16 @@ export default function DashboardScreen() {
             <ScrollText size={16} color="#1D9E75" />
             <Text className="text-gray-700 font-medium text-sm">
               Contracts
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/proposals" as any)}
+            className="bg-white rounded-xl py-3 flex-row items-center justify-center gap-2"
+            style={{ flexGrow: 1, flexBasis: "47%" }}
+          >
+            <FileText size={16} color="#1D9E75" />
+            <Text className="text-gray-700 font-medium text-sm">
+              Proposals
             </Text>
           </TouchableOpacity>
         </View>

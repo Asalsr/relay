@@ -60,6 +60,33 @@ type PortalEstimate = {
   status: string;
   valid_until: string | null;
 };
+type ProposalPricingOption = {
+  id: string;
+  name: string;
+  price: string;
+  currency: string;
+  description: string;
+};
+type ProposalSection =
+  | { id: string; type: "text"; heading: string; body: string }
+  | {
+      id: string;
+      type: "pricing";
+      heading: string;
+      options: ProposalPricingOption[];
+    };
+type PortalProposal = {
+  id: string;
+  title: string;
+  sections: ProposalSection[];
+  selected_option_id: string | null;
+  status: "sent" | "accepted" | "declined" | "expired";
+  valid_until: string | null;
+  accepted_at: string | null;
+  declined_at: string | null;
+  share_token: string;
+  created_at: string;
+};
 type PortalMessage = {
   id: string;
   project_id: string;
@@ -100,6 +127,7 @@ type PortalData = {
   };
   projects: PortalProject[];
   standaloneEstimates: PortalEstimate[];
+  proposals?: PortalProposal[];
 };
 
 export default function PortalScreen() {
@@ -222,6 +250,27 @@ export default function PortalScreen() {
             {labels.greetingSub}
           </Text>
         </View>
+
+        {data.proposals && data.proposals.length > 0 && (
+          <View className="mt-6">
+            <View className="px-5 mb-2">
+              <Text className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Proposals
+              </Text>
+            </View>
+            <View className="mx-5 gap-3">
+              {data.proposals.map((p) => (
+                <ProposalCard
+                  key={p.id}
+                  proposal={p}
+                  token={token}
+                  labels={labels}
+                  onChanged={load}
+                />
+              ))}
+            </View>
+          </View>
+        )}
 
         {data.standaloneEstimates && data.standaloneEstimates.length > 0 && (
           <View className="mt-6">
@@ -602,6 +651,189 @@ function InvoiceRow({
           </TouchableOpacity>
         )}
       </View>
+    </View>
+  );
+}
+
+function ProposalCard({
+  proposal,
+  token,
+  labels,
+  onChanged,
+}: {
+  proposal: PortalProposal;
+  token: string | string[] | undefined;
+  labels: PortalLabels;
+  onChanged: () => void;
+}) {
+  const tokenStr = Array.isArray(token) ? token[0] : token;
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<string | null>(
+    proposal.selected_option_id,
+  );
+  const sections = Array.isArray(proposal.sections) ? proposal.sections : [];
+  const canDecide = proposal.status === "sent";
+  const isAccepted = proposal.status === "accepted";
+  const isDeclined = proposal.status === "declined";
+
+  const hasPricing = sections.some(
+    (s) => s.type === "pricing" && s.options.length > 0,
+  );
+
+  async function decide(decision: "accept" | "decline") {
+    if (!tokenStr) return;
+    if (decision === "accept" && hasPricing && !picked) {
+      Alert.alert("Pick an option", "Choose a package to accept.");
+      return;
+    }
+    if (decision === "decline") {
+      const ok =
+        Platform.OS === "web" && typeof window !== "undefined"
+          ? window.confirm(labels.confirmDecline)
+          : true;
+      if (!ok) return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(apiUrl(`/api/proposals/${proposal.id}/decide`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: tokenStr,
+          decision,
+          selectedOptionId: decision === "accept" ? picked : undefined,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      onChanged();
+    } catch (e: any) {
+      Alert.alert(labels.commonError, e?.message || "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View className="bg-white rounded-2xl px-4 py-4">
+      <View className="flex-row items-start mb-3">
+        <View className="flex-1">
+          <Text className="text-base font-semibold text-gray-900">
+            {proposal.title}
+          </Text>
+          {proposal.valid_until ? (
+            <Text className="text-xs text-gray-500 mt-0.5">
+              {labels.validUntil.replace("{date}", proposal.valid_until)}
+            </Text>
+          ) : null}
+        </View>
+        {isAccepted && (
+          <View
+            className="px-2 py-0.5 rounded-full"
+            style={{ backgroundColor: "#1D9E7522" }}
+          >
+            <Text className="text-xs font-medium" style={{ color: "#1D9E75" }}>
+              Accepted
+            </Text>
+          </View>
+        )}
+        {isDeclined && (
+          <View
+            className="px-2 py-0.5 rounded-full"
+            style={{ backgroundColor: "#E24B4A22" }}
+          >
+            <Text className="text-xs font-medium" style={{ color: "#E24B4A" }}>
+              Declined
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {sections.map((s) =>
+        s.type === "text" ? (
+          <View key={s.id} className="mb-3">
+            {s.heading ? (
+              <Text className="text-sm font-semibold text-gray-900 mb-1">
+                {s.heading}
+              </Text>
+            ) : null}
+            {s.body ? (
+              <Text className="text-sm text-gray-700 leading-5">{s.body}</Text>
+            ) : null}
+          </View>
+        ) : (
+          <View key={s.id} className="mb-3">
+            {s.heading ? (
+              <Text className="text-sm font-semibold text-gray-900 mb-2">
+                {s.heading}
+              </Text>
+            ) : null}
+            {s.options.map((opt) => {
+              const isPicked = picked === opt.id;
+              const wasPicked =
+                isAccepted && proposal.selected_option_id === opt.id;
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  disabled={!canDecide}
+                  onPress={() => setPicked(opt.id)}
+                  className={`rounded-xl border px-3 py-3 mb-2 ${
+                    isPicked || wasPicked
+                      ? "border-primary bg-primary/5"
+                      : "border-gray-100"
+                  }`}
+                >
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-sm font-semibold text-gray-900">
+                      {opt.name || "—"}
+                    </Text>
+                    <Text className="text-sm font-semibold text-gray-900">
+                      {opt.price ? `${opt.currency} ${opt.price}` : ""}
+                    </Text>
+                  </View>
+                  {opt.description ? (
+                    <Text className="text-xs text-gray-500 mt-1">
+                      {opt.description}
+                    </Text>
+                  ) : null}
+                  {wasPicked && (
+                    <Text className="text-xs text-primary mt-1 font-medium">
+                      Your choice
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ),
+      )}
+
+      {canDecide && (
+        <View className="flex-row gap-2 mt-1">
+          <TouchableOpacity
+            onPress={() => decide("decline")}
+            disabled={busy}
+            className="flex-1 rounded-xl py-2.5 border border-gray-200 flex-row items-center justify-center"
+          >
+            <Text className="text-sm text-gray-700 font-medium">
+              {labels.decline}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => decide("accept")}
+            disabled={busy}
+            className={`flex-1 rounded-xl py-2.5 flex-row items-center justify-center ${
+              busy ? "bg-primary/60" : "bg-primary"
+            }`}
+          >
+            <Text className="text-sm text-white font-semibold">
+              {busy ? "…" : labels.accept}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 }

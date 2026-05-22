@@ -37,31 +37,40 @@ export async function GET(request: Request) {
     white_label: ["starter", "pro"].includes(owner?.plan ?? "free"),
   };
 
-  const [projectsRes, invoicesRes, estimatesRes] = await Promise.all([
-    supabaseAdmin
-      .from("projects")
-      .select(
-        "id, title, status, description, budget, currency, start_date, end_date",
-      )
-      .eq("client_id", client.id)
-      .order("created_at", { ascending: false }),
-    supabaseAdmin
-      .from("invoices")
-      .select(
-        "id, project_id, invoice_number, total, currency, status, due_date, stripe_payment_link_url",
-      )
-      .eq("client_id", client.id)
-      .neq("status", "draft")
-      .order("created_at", { ascending: false }),
-    supabaseAdmin
-      .from("estimates")
-      .select(
-        "id, project_id, estimate_number, total, currency, status, valid_until, created_at",
-      )
-      .eq("client_id", client.id)
-      .in("status", ["sent", "accepted", "declined", "expired", "converted"])
-      .order("created_at", { ascending: false }),
-  ]);
+  const [projectsRes, invoicesRes, estimatesRes, proposalsRes] =
+    await Promise.all([
+      supabaseAdmin
+        .from("projects")
+        .select(
+          "id, title, status, description, budget, currency, start_date, end_date",
+        )
+        .eq("client_id", client.id)
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("invoices")
+        .select(
+          "id, project_id, invoice_number, total, currency, status, due_date, stripe_payment_link_url",
+        )
+        .eq("client_id", client.id)
+        .neq("status", "draft")
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("estimates")
+        .select(
+          "id, project_id, estimate_number, total, currency, status, valid_until, created_at",
+        )
+        .eq("client_id", client.id)
+        .in("status", ["sent", "accepted", "declined", "expired", "converted"])
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("proposals")
+        .select(
+          "id, title, sections, selected_option_id, status, valid_until, accepted_at, declined_at, share_token, created_at",
+        )
+        .eq("client_id", client.id)
+        .in("status", ["sent", "accepted", "declined", "expired"])
+        .order("created_at", { ascending: false }),
+    ]);
 
   const projects = projectsRes.data ?? [];
   const projectIds = projects.map((p) => p.id);
@@ -134,10 +143,24 @@ export async function GET(request: Request) {
   }>;
   const standaloneEstimates = estimates.filter((e) => !e.project_id);
 
+  const proposals = (proposalsRes.data ?? []) as Array<{
+    id: string;
+    title: string;
+    sections: unknown;
+    selected_option_id: string | null;
+    status: string;
+    valid_until: string | null;
+    accepted_at: string | null;
+    declined_at: string | null;
+    share_token: string;
+    created_at: string;
+  }>;
+
   return Response.json({
     client,
     branding,
     standaloneEstimates,
+    proposals,
     projects: projects.map((p) => ({
       ...p,
       updates: updates.filter((u) => u.project_id === p.id),
