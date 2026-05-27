@@ -8,6 +8,19 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import { initI18n, loadStoredLanguage } from "../lib/i18n";
 
+// Routes a client opens without an account, which must bypass the auth gate:
+// the read-only portal, public intake forms, and the contract signing page
+// (app/contracts/sign/[token]). Keep this as the single source of truth — the
+// gate checks it in two places, and a missing entry silently redirects clients
+// to the login screen.
+function isPublicRoute(segments: string[]): boolean {
+  return (
+    segments[0] === "portal" ||
+    segments[0] === "form" ||
+    (segments[0] === "contracts" && segments[1] === "sign")
+  );
+}
+
 export default function RootLayout() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -93,9 +106,7 @@ export default function RootLayout() {
   useEffect(() => {
     if (session === undefined) return;
     const inAuthGroup = segments[0] === "(auth)";
-    const inPublicGroup =
-      segments[0] === "portal" || segments[0] === "form";
-    if (inPublicGroup) return;
+    if (isPublicRoute(segments)) return;
     if (!session && !inAuthGroup) {
       router.replace("/(auth)/login");
     } else if (session && inAuthGroup) {
@@ -103,8 +114,7 @@ export default function RootLayout() {
     }
   }, [session, segments]);
 
-  const inPublicGroup =
-    segments[0] === "portal" || segments[0] === "form";
+  const inPublicGroup = isPublicRoute(segments);
   if (!i18nReady && !inPublicGroup) {
     return null;
   }
